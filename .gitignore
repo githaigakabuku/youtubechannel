@@ -1,0 +1,36 @@
+/target/
+
+# Local media and generated files
+/workspace/inbox/*
+/workspace/projects/*
+/workspace/renders/*
+/workspace/temp/*
+!/workspace/inbox/.gitkeep
+!/workspace/projects/.gitkeep
+!/workspace/renders/.gitkeep
+!/workspace/temp/.gitkeep
+
+# Local databases and credentials
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+!.env.example
+*.token
+*.tokens
+secrets/
+*.sqlite
+*.sqlite3
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.srt
+*.pem
+*.key

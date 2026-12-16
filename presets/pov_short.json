@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "channel_profile": "pov_story",
+  "target_duration_seconds": 30,
+  "output": { "width": 1080, "height": 1920, "fps": 30 },
+  "structure": [
+    { "start": 0, "end": 3, "purpose": "original POV hook" },
+    { "start": 3, "end": 7, "purpose": "context" },
+    { "start": 7, "end": 20, "purpose": "story or explanation" },
+    { "start": 20, "end": 27, "purpose": "turn or payoff" },
+    { "start": 27, "end": 30, "purpose": "brief close" }
+  ]
+}
