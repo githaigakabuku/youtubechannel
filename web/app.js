@@ -2,7 +2,7 @@
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const esc = (v = '') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const state = { projects: [], assets: [], activeProject: '', activeView: 'overview' };
+  const state = { projects: [], assets: [], sources: [], activeProject: '', activeView: 'overview', localMediaRootId: '', localMediaPath: '', selectedSourcePath: '' };
   const views = ['overview','projects','assets','editor','review'];
 
   async function api(path, options = {}) {
@@ -103,28 +103,230 @@
     try { await api(`/api/assets/${f.dataset.rights}/rights`,{method:'PUT',body:JSON.stringify({source:d.get('source'),rights_basis:d.get('rights_basis'),allowed_platforms:String(d.get('allowed_platforms')).split(',').map(x=>x.trim()).filter(Boolean),commercial_use_allowed:d.has('commercial_use_allowed'),attribution_required:d.has('attribution_required'),permission_evidence:d.get('permission_evidence'),expiry_date:d.get('expiry_date')||null,review_status:d.get('review_status')})}); await renderAssets(); await refresh(); toast('Rights record saved.'); }
     catch(e){toast(e.message,'error');}
   }
+  async function uploadLocal(input, endpoint, projectId) {
+    const file=input.files?.[0]; if(!file)return;
+    try { const response=await fetch(`${endpoint}?filename=${encodeURIComponent(file.name)}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const result=await response.json();if(!response.ok)throw new Error(result?.error||`Upload failed (${response.status})`);return result; }
+    finally { input.value=''; }
+  }
+  async function loadStyleReference(projectId) {
+    const box=$('#style-report');if(!projectId){box.textContent='Choose a project and upload a reference video.';return;}
+    const ref=await api(`/api/projects/${projectId}/style-reference`);if(!ref){box.innerHTML='<div>No reference analyzed for this project yet.</div>';return;}
+    const r=ref.report;box.innerHTML=`<div class="style-report-head"><strong>${esc(ref.file_name)}</strong><video controls playsinline preload="metadata" src="/api/projects/${encodeURIComponent(projectId)}/style-reference/preview"></video></div><p>${r.duration_seconds.toFixed(1)} sec · ${esc(r.resolution)} · ${r.scene_changes.length} detected cuts · average shot ${r.average_shot_seconds.toFixed(1)} sec</p><p><strong>Scene changes:</strong> ${r.scene_changes.length?r.scene_changes.map(t=>`${t.toFixed(1)}s`).join(' · '):'No strong cuts detected'}</p>${r.caption_samples?.length?`<p><strong>Caption text samples (OCR):</strong><br>${r.caption_samples.map(x=>esc(x)).join('<br>')}</p>`:'<p>No caption text detected in sampled frames.</p>'}<p>${esc(r.analysis_note)}</p><button type="button" class="secondary-button small" id="apply-reference-rhythm">Use scene rhythm in sequence</button>`;
+    $('#apply-reference-rhythm').addEventListener('click',()=>applyReferenceRhythm(r));
+  }
+  function applyReferenceRhythm(report){
+    const project=state.projects.find(x=>x.id===($('#editor-project').value||state.activeProject));if(!project)return;
+    const duration=project.target_duration,bounds=[0,...report.scene_changes.filter(t=>t>0&&t<report.duration_seconds),report.duration_seconds];
+    let shots=bounds.slice(1).map((end,i)=>end-bounds[i]).filter(x=>x>0.2);if(shots.length>10){const stride=shots.length/10;shots=Array.from({length:10},(_,i)=>shots.slice(Math.floor(i*stride),Math.floor((i+1)*stride)).reduce((a,b)=>a+b,0));}
+    const scale=duration/shots.reduce((a,b)=>a+b,0);let used=0;const rows=shots.map((s,i)=>{const part=i===shots.length-1?duration-used:Math.round(s*scale*10)/10;used+=part;return {asset_id:'',source_in:0,source_out:part};});renderSegments(rows);toast('Scene rhythm copied as editable clip slots. Choose your own approved footage for each slot.');
+  }
   async function prepareEditor() {
     const pId=$('#editor-project').value||state.activeProject;
     if(pId && $('#editor-project').value!==pId) $('#editor-project').value=pId;
     const p=state.projects.find(x=>x.id===pId); if(!p) return;
     try { state.assets=await api(`/api/projects/${pId}/assets`); } catch { state.assets=[]; }
-    $('#duration-select').value=String(p.target_duration); $('#hook-text').value=p.timeline?.hook||''; renderSegments(p.timeline?.segments||[]); renderCaptions(p.timeline?.captions||[]); $('#hook-counter').textContent=`${$('#hook-text').value.length} / 100`;
+    $('#duration-select').value=String(p.target_duration);if(![...$('#duration-select').options].some(o=>o.value===String(p.target_duration)))$('#duration-select').add(new Option(`${p.target_duration} seconds`,String(p.target_duration))); $('#hook-text').value=p.timeline?.hook||''; renderSegments(p.timeline?.segments||[]); renderCaptions(p.timeline?.captions||[]); $('#hook-counter').textContent=`${$('#hook-text').value.length} / 100`;
+    $('#caption-color').value=p.timeline?.style?.caption_color||'#ffffff';$('#caption-position').value=p.timeline?.style?.caption_position||'lower';$('#caption-size').value=p.timeline?.style?.caption_size||58;loadStyleReference(pId).catch(e=>toast(e.message,'error'));loadSources(pId).catch(e=>toast(e.message,'error'));updateSequenceTotal();
     const music=$('#music-asset'); music.innerHTML=`<option value="">No music track</option>${state.assets.filter(a=>a.width===0&&a.has_audio).map(a=>`<option value="${esc(a.id)}" ${p.timeline?.music_asset_id===a.id?'selected':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}`;
   }
+  async function loadSources(projectId){state.sources=await api(`/api/projects/${projectId}/sources`);renderSources(projectId);}
+  function setupLocalMediaTools() {
+    const panel = $('.source-analysis-panel');
+    const pathRow = $('.source-register-row', panel);
+    if (!panel || !pathRow || $('#local-media-tools')) return;
+    pathRow.hidden = true;
+    pathRow.style.display = 'none';
+    pathRow.nextElementSibling.hidden = true;
+    pathRow.nextElementSibling.style.display = 'none';
+    pathRow.insertAdjacentHTML('afterend', `
+      <div class="local-media-tools" id="local-media-tools">
+        <section class="local-browser">
+          <div class="section-title-row"><div><h4>Choose a video from a trusted folder</h4><p>Browse your inbox, Downloads, or folders allowed by YOUCASH_SOURCE_DIRS.</p></div></div>
+          <label class="local-root-label" for="local-media-root">Folder</label>
+          <select id="local-media-root" aria-label="Trusted source folder"></select>
+          <div class="local-media-location"><button type="button" class="secondary-button small" id="local-media-parent" disabled>↑ Up</button><span id="local-media-current" aria-live="polite">Loading folders…</span></div>
+          <div class="local-media-lists">
+            <div><strong>Folders</strong><div id="local-media-folders" class="local-media-items"></div></div>
+            <div><strong>Videos</strong><div id="local-media-videos" class="local-media-items"></div></div>
+          </div>
+          <p id="local-media-selection" class="field-hint" aria-live="polite">Choose a video to continue.</p>
+          <button type="button" class="create-button small" id="register-selected-source" disabled>Register selected video →</button>
+        </section>
+        <section class="provider-settings">
+          <div class="section-title-row"><div><h4>OpenAI moment suggestions</h4><p>Optional. The service receives transcript text, not your video.</p></div></div>
+          <p id="provider-status" class="provider-status" role="status" aria-live="polite">Checking provider setup…</p>
+          <form id="provider-settings-form">
+            <label for="openai-api-key">OpenAI API key</label>
+            <input id="openai-api-key" name="api_key" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="Paste your key here" required>
+            <label for="openai-model">Model</label>
+            <input id="openai-model" name="model" type="text" maxlength="100" value="gpt-6.2-sol" required>
+            <label for="openai-max-cost">Maximum AI spend per analysis job (USD)</label>
+            <input id="openai-max-cost" name="max_cost_usd" type="number" min="0.01" step="0.01" value="1.00" required>
+            <p class="field-hint">Checking sends a small test request to OpenAI and may incur a small charge. A successful key is kept in server memory only until YouCash restarts.</p>
+            <button type="submit" class="secondary-button small" id="check-openai">Check connection &amp; save</button>
+          </form>
+        </section>
+      </div>`);
+
+    $('#local-media-root').addEventListener('change', event => {
+      state.localMediaRootId = event.target.value;
+      state.localMediaPath = '';
+      state.selectedSourcePath = '';
+      loadLocalMediaFolder().catch(showLocalMediaError);
+    });
+    $('#local-media-tools').addEventListener('click', event => {
+      const parent = event.target.closest('#local-media-parent');
+      if (parent) {
+        state.localMediaPath = state.localMediaPath.split('/').filter(Boolean).slice(0, -1).join('/');
+        state.selectedSourcePath = '';
+        loadLocalMediaFolder().catch(showLocalMediaError);
+        return;
+      }
+      const folder = event.target.closest('[data-local-folder]');
+      if (folder) {
+        state.localMediaPath = folder.dataset.localFolder;
+        state.selectedSourcePath = '';
+        loadLocalMediaFolder().catch(showLocalMediaError);
+        return;
+      }
+      const video = event.target.closest('[data-local-video]');
+      if (video) {
+        state.selectedSourcePath = video.dataset.localVideo;
+        $('#local-media-selection').textContent = `Selected: ${video.dataset.localName}`;
+        $('#register-selected-source').disabled = false;
+        $$('.local-media-video').forEach(button => button.classList.toggle('selected', button === video));
+        return;
+      }
+      if (event.target.closest('#register-selected-source')) registerSelectedSource();
+    });
+    $('#provider-settings-form').addEventListener('submit', checkOpenAiSettings);
+    loadLocalMediaRoots().catch(showLocalMediaError);
+    loadProviderStatus().catch(error => {
+      $('#provider-status').textContent = `Could not read provider status: ${error.message}`;
+      $('#provider-status').classList.add('error');
+    });
+  }
+  async function loadLocalMediaRoots() {
+    const roots = await api('/api/local-media/roots');
+    const select = $('#local-media-root');
+    select.innerHTML = roots.map(root => `<option value="${esc(root.id)}">${esc(root.label)}</option>`).join('');
+    if (!roots.length) {
+      select.disabled = true;
+      $('#local-media-current').textContent = 'No trusted folders are available.';
+      $('#local-media-folders').textContent = '';
+      $('#local-media-videos').textContent = '';
+      return;
+    }
+    state.localMediaRootId = roots[0].id;
+    select.value = state.localMediaRootId;
+    await loadLocalMediaFolder();
+  }
+  async function loadLocalMediaFolder() {
+    if (!state.localMediaRootId) return;
+    const query = new URLSearchParams();
+    if (state.localMediaPath) query.set('path', state.localMediaPath);
+    const folder = await api(`/api/local-media/${encodeURIComponent(state.localMediaRootId)}?${query}`);
+    const rootLabel = $('#local-media-root').selectedOptions[0]?.textContent || 'Trusted folder';
+    const current = [rootLabel, ...folder.current_path.split('/').filter(Boolean)].join(' / ');
+    $('#local-media-current').textContent = current;
+    $('#local-media-parent').disabled = !folder.current_path;
+    $('#local-media-folders').innerHTML = folder.directories.length
+      ? folder.directories.map(item => `<button type="button" class="local-media-item" data-local-folder="${esc(item.path)}">📁 ${esc(item.name)}</button>`).join('')
+      : '<span class="local-media-empty">No subfolders</span>';
+    $('#local-media-videos').innerHTML = folder.videos.length
+      ? folder.videos.map(item => `<button type="button" class="local-media-item local-media-video" data-local-video="${esc(item.path)}" data-local-name="${esc(item.name)}">${esc(item.name)}<small>${formatBytes(item.size_bytes)}</small></button>`).join('')
+      : '<span class="local-media-empty">No supported videos here</span>';
+    state.selectedSourcePath = '';
+    $('#local-media-selection').textContent = 'Choose a video to continue.';
+    $('#register-selected-source').disabled = true;
+  }
+  function showLocalMediaError(error) {
+    $('#local-media-current').textContent = `Folder browser error: ${error.message}`;
+    toast(`Could not browse local videos: ${error.message}`, 'error');
+  }
+  async function registerSelectedSource() {
+    const projectId = $('#editor-project').value || state.activeProject;
+    if (!projectId) { toast('Choose a project first.', 'error'); return; }
+    if (!state.selectedSourcePath) { toast('Choose a video first.', 'error'); return; }
+    const button = $('#register-selected-source');
+    button.disabled = true;
+    try {
+      const source = await api(`/api/projects/${projectId}/sources`, {
+        method: 'POST',
+        body: JSON.stringify({ path: state.selectedSourcePath })
+      });
+      state.selectedSourcePath = '';
+      await loadSources(projectId);
+      $('#local-media-selection').textContent = 'Choose another video to continue.';
+      toast(`Registered ${source.file_name}. Record its rights in Asset library before rendering.`);
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      button.disabled = !state.selectedSourcePath;
+    }
+  }
+  async function loadProviderStatus() {
+    const status = await api('/api/provider/openai');
+    const limit = status.max_cost_usd == null ? '' : ` · $${Number(status.max_cost_usd).toFixed(2)} per job`;
+    $('#provider-status').textContent = status.configured
+      ? `Configured (${status.model || 'OpenAI model'}${limit}).`
+      : 'Not configured. Paste a key below to check it and enable ranking.';
+    $('#provider-status').classList.toggle('configured', status.configured);
+    if (status.model) $('#openai-model').value = status.model;
+    if (status.max_cost_usd != null) $('#openai-max-cost').value = Number(status.max_cost_usd).toFixed(2);
+  }
+  async function checkOpenAiSettings(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const button = $('#check-openai');
+    const status = $('#provider-status');
+    button.disabled = true;
+    status.classList.remove('error', 'configured');
+    status.textContent = 'Checking the API key with OpenAI…';
+    try {
+      const result = await api('/api/provider/openai/check', {
+        method: 'POST',
+        body: JSON.stringify({
+          api_key: data.get('api_key'),
+          model: String(data.get('model')).trim(),
+          max_cost_usd: Number(data.get('max_cost_usd'))
+        })
+      });
+      $('#openai-api-key').value = '';
+      status.textContent = `Connection passed. ${result.model} is ready with a $${Number(result.max_cost_usd).toFixed(2)} per-job limit. Key held in server memory only.`;
+      status.classList.add('configured');
+      toast('OpenAI connection verified. Click Analyze / resume on a source to rank its transcript.');
+    } catch (error) {
+      status.textContent = `Connection check failed: ${error.message}`;
+      status.classList.add('error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+  function renderSources(projectId){const box=$('#source-list');if(!state.sources.length){box.innerHTML='<div class="timeline-empty">No long source registered for this project.</div>';return;}box.innerHTML=state.sources.map(source=>`<article class="source-card" data-source="${esc(source.id)}"><div class="source-card-head"><div><strong>${esc(source.file_name)}</strong><p>${(source.duration_ms/1000/60).toFixed(1)} min · ${source.width} × ${source.height} · ${formatBytes(source.file_size)}</p></div><span class="rights-badge">${esc(source.analysis_state||'not analyzed').replaceAll('_',' ')}</span></div><div class="source-actions"><button type="button" class="secondary-button small" data-start-analysis="${esc(source.id)}">${source.analysis_state==='queued'||source.analysis_state==='running'?'Analysis running…':'Analyze / resume'}</button><span class="source-job-state" data-job-state>${esc(source.analysis_error||'')}</span></div><video class="source-preview" controls preload="none" src="/api/sources/${encodeURIComponent(source.id)}/preview" aria-label="Preview source ${esc(source.file_name)}"></video><div class="candidate-list" data-candidates></div></article>`).join('');box.querySelectorAll('[data-start-analysis]').forEach(button=>button.addEventListener('click',()=>startAnalysis(projectId,button.dataset.startAnalysis)));box.querySelectorAll('.source-card').forEach(card=>{const src=state.sources.find(x=>x.id===card.dataset.source);if(src?.analysis_state==='completed')loadCandidates(src.id).catch(e=>toast(e.message,'error'));else if((src?.analysis_state==='queued'||src?.analysis_state==='running')&&src.analysis_job_id)pollAnalysis(projectId,src.id,src.analysis_job_id);});}
+  async function startAnalysis(projectId,sourceId){try{const job=await api(`/api/sources/${sourceId}/analyze`,{method:'POST',body:'{}'});pollAnalysis(projectId,sourceId,job.id);}catch(error){toast(error.message,'error');}}
+  async function pollAnalysis(projectId,sourceId,jobId){const card=$(`[data-source="${CSS.escape(sourceId)}"]`);if(!card)return;try{const job=await api(`/api/analysis-jobs/${jobId}`);const status=card.querySelector('[data-job-state]');status.textContent=`${job.stage.replaceAll('_',' ')} · ${Math.round(job.progress*100)}%`;if(job.state==='completed'){await loadSources(projectId);await loadCandidates(sourceId);toast('Analysis complete. Review the candidate moments.');return;}if(job.state==='awaiting_provider'||job.state==='failed'){await loadSources(projectId);const refreshed=$(`[data-source="${CSS.escape(sourceId)}"]`);if(refreshed)refreshed.querySelector('[data-job-state]').textContent=job.error||job.state;return;}setTimeout(()=>pollAnalysis(projectId,sourceId,jobId),2500);}catch(error){toast(error.message,'error');}}
+  async function loadCandidates(sourceId){const candidates=await api(`/api/sources/${sourceId}/candidates`);const card=$(`[data-source="${CSS.escape(sourceId)}"]`);if(!card)return;const box=card.querySelector('[data-candidates]');box.innerHTML=candidates.length?`<h4>Candidate moments (${candidates.length})</h4>${candidates.map((c,i)=>`<article class="candidate-card"><div><strong>${String(i+1).padStart(2,'0')} · ${formatClock(c.start_ms)}–${formatClock(c.end_ms)}</strong><span class="candidate-score">${Math.round(c.score*100)}%</span></div><p>${esc(c.why_watch)}</p><p class="candidate-hook">Hook idea: ${esc(c.hook)}</p>${c.context_needed?`<small>Context: ${esc(c.context_needed)}</small>`:''}<div><button type="button" class="secondary-button small" data-preview-time="${c.start_ms}">Preview moment</button> <button type="button" class="create-button small" data-use-candidate="${esc(c.id)}">Use this moment</button></div></article>`).join('')}`:'<div class="timeline-empty">No candidates yet. Run Analyze / resume.</div>';box.querySelectorAll('[data-preview-time]').forEach(button=>button.addEventListener('click',()=>{const video=card.querySelector('video');video.currentTime=Number(button.dataset.previewTime)/1000;video.play().catch(()=>{});}));box.querySelectorAll('[data-use-candidate]').forEach(button=>button.addEventListener('click',()=>useCandidate(button.dataset.useCandidate)));}
+  function formatClock(ms){const total=Math.floor(Number(ms)/1000),h=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`;}
+  async function useCandidate(candidateId){try{await api(`/api/candidates/${candidateId}/use`,{method:'POST',body:JSON.stringify({})});await refresh();setView('editor');await prepareEditor();toast('Candidate loaded into the editor. Check rights, captions, hook, and clip timing before rendering.');}catch(error){toast(error.message,'error');}}
   function renderSegments(existing=[]) {
     const box=$('#segment-list'); if(!state.assets.length){box.innerHTML='<div class="timeline-empty">Scan your inbox in Asset library to load project clips.</div>';return;}
     const usable=state.assets;
     const values=existing.length?existing:[{asset_id:'',source_in:0,source_out:Math.min(20,usable[0]?.duration||20)}];
     box.innerHTML=values.map((v,i)=>`<div class="segment-row"><div class="segment-index"><b>${String(i+1).padStart(2,'0')}</b><select class="segment-asset" aria-label="Clip ${i+1}"><option value="">Choose asset</option>${usable.map(a=>`<option value="${esc(a.id)}" ${a.id===v.asset_id?'selected':''} ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="${Number(v.source_in)||0}" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="${Number(v.source_out)||20}" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`).join('');
-    $$('.remove-button',box).forEach(btn=>btn.addEventListener('click',()=>{btn.closest('.segment-row').remove();renumberSegments();}));
+    $$('.remove-button',box).forEach(btn=>btn.addEventListener('click',()=>{btn.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();}));
+    box.querySelectorAll('.segment-in,.segment-out').forEach(input=>input.addEventListener('input',updateSequenceTotal));
+    box.querySelectorAll('.segment-asset').forEach(select=>select.addEventListener('change',()=>{const asset=usable.find(a=>a.id===select.value),row=select.closest('.segment-row');if(asset){row.querySelector('.segment-out').max=asset.duration;row.querySelector('.segment-out').placeholder=`max ${asset.duration.toFixed(1)}s`;}}));updateSequenceTotal();
   }
+  function updateSequenceTotal(){const total=$$('.segment-row',$('#segment-list')).reduce((sum,row)=>sum+Math.max(0,Number(row.querySelector('.segment-out').value)-Number(row.querySelector('.segment-in').value)),0);$('#timeline-total').textContent=`Sequence total: ${total.toFixed(1)}s / ${$('#duration-select').value||'—'}s`;}
   function renumberSegments(){ $$('.segment-index b',$('#segment-list')).forEach((b,i)=>b.textContent=String(i+1).padStart(2,'0')); }
   function renderCaptions(rows=[]) { $('#caption-list').innerHTML=rows.map(captionRow).join(''); bindCaptionRemoval(); }
   function captionRow(c={text:'',start:3,end:6}) { return `<div class="caption-row"><input class="caption-text" maxlength="180" value="${esc(c.text)}" placeholder="Caption line" aria-label="Caption text"><input class="caption-start" type="number" min="0" step="0.1" value="${Number(c.start)||0}" aria-label="Caption start time"><input class="caption-end" type="number" min="0.1" step="0.1" value="${Number(c.end)||3}" aria-label="Caption end time"><button type="button" class="remove-button" aria-label="Remove caption">×</button></div>`; }
   function bindCaptionRemoval(){ $$('.caption-row .remove-button').forEach(b=>b.addEventListener('click',()=>b.closest('.caption-row').remove())); }
   async function addSegment(){
     const id=$('#editor-project').value||state.activeProject;if(!id){toast('Create a project first.','error');return;}
-    try{state.assets=await api(`/api/projects/${id}/assets`);const row=document.createElement('div');row.innerHTML=segmentMarkup(state.assets);$('#segment-list').append(row.firstElementChild);renumberSegments();$('.remove-button',$('#segment-list').lastElementChild)?.addEventListener('click',e=>{e.currentTarget.closest('.segment-row').remove();renumberSegments();});}
+    try{state.assets=await api(`/api/projects/${id}/assets`);const row=document.createElement('div');row.innerHTML=segmentMarkup(state.assets);$('#segment-list').append(row.firstElementChild);renumberSegments();$('.remove-button',$('#segment-list').lastElementChild)?.addEventListener('click',e=>{e.currentTarget.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();});$('#segment-list').lastElementChild.querySelectorAll('.segment-in,.segment-out').forEach(x=>x.addEventListener('input',updateSequenceTotal));updateSequenceTotal();}
     catch(e){toast(e.message,'error');}
   }
   function segmentMarkup(assets){return `<div class="segment-row"><div class="segment-index"><b>00</b><select class="segment-asset"><option value="">Choose asset</option>${assets.map(a=>`<option value="${esc(a.id)}" ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="0" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="10" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`;}
@@ -134,7 +336,7 @@
     for(const row of rows){const asset=row.querySelector('.segment-asset').value;const start=Number(row.querySelector('.segment-in').value);const end=Number(row.querySelector('.segment-out').value);if(!asset||!Number.isFinite(start)||!Number.isFinite(end)||end<=start){toast('Choose an asset and enter a valid source range for every clip.','error');return false;}const duration=end-start;segments.push({asset_id:asset,source_in:start,source_out:end,timeline_start:time,timeline_end:time+duration});time+=duration;}
     const duration=Number($('#duration-select').value);if(Math.abs(time-duration)>.05){toast(`Clip lengths total ${time.toFixed(1)} seconds. Adjust them to exactly ${duration} seconds.`,'error');return false;}
     const captions=$$('.caption-row',$('#caption-list')).map(r=>({text:r.querySelector('.caption-text').value.trim(),start:Number(r.querySelector('.caption-start').value),end:Number(r.querySelector('.caption-end').value)}));
-    try{const t={version:1,project_id:id,output:{width:1080,height:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null};await api(`/api/projects/${id}/timeline`,{method:'PUT',body:JSON.stringify(t)});await refresh();toast('Editing plan saved. Rights are checked again before rendering.');return true;}
+    try{const t={version:1,project_id:id,output:{width:1080,height:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null,style:{caption_color:$('#caption-color').value.toUpperCase(),caption_position:$('#caption-position').value,caption_size:Number($('#caption-size').value)}};await api(`/api/projects/${id}/timeline`,{method:'PUT',body:JSON.stringify(t)});await refresh();toast('Editing plan saved. Rights are checked again before rendering.');return true;}
     catch(e){toast(e.message,'error');return false;}
   }
   function parseSrtTimestamp(value) {
@@ -167,6 +369,7 @@
   }
   async function decision(value){const id=$('#review-project').value;if(!id){toast('Choose a rendered project first.','error');return;}try{const r=await api(`/api/projects/${id}/approval`,{method:'POST',body:JSON.stringify({decision:value,note:$('#approval-note').value.trim()})});await refresh();prepareReview();toast(value==='approved'?'Export approved and saved locally.':'Export rejected. Revise the plan and render a new version.');}catch(e){toast(e.message,'error');}}
 
+  setupLocalMediaTools();
   document.addEventListener('click', e => {
     const view = e.target.closest('[data-view]'); if(view){e.preventDefault();setView(view.dataset.view);return;}
     if(e.target.closest('#new-project,#empty-create,[data-create]')){modal(true);return;}
@@ -175,6 +378,8 @@
   $('#modal-close').addEventListener('click',()=>modal(false));$('#cancel-modal').addEventListener('click',()=>modal(false));$('#project-modal').addEventListener('click',e=>{if(e.target.id==='project-modal')modal(false);});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')modal(false);if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&state.activeView==='editor')saveTimeline();});
   $('#scan-assets').addEventListener('click',scanAssets);$('#asset-project').addEventListener('change',renderAssets);
+  $('#asset-upload').addEventListener('change',async e=>{const id=$('#asset-project').value||state.activeProject;if(!id){toast('Choose a project before uploading media.','error');e.target.value='';return;}try{await uploadLocal(e.target,`/api/projects/${id}/assets/upload`,id);$('#asset-project').value=id;await renderAssets();await refresh();toast('Media uploaded. Add its source in/out seconds in the builder and record rights before rendering.');}catch(error){toast(error.message,'error');}});
+  $('#style-upload').addEventListener('change',async e=>{const id=$('#editor-project').value||state.activeProject;if(!id){toast('Choose a project first.','error');e.target.value='';return;}$('#style-report').textContent='Uploading and analyzing local scene changes…';try{await uploadLocal(e.target,`/api/projects/${id}/style-reference`,id);await loadStyleReference(id);toast('Reference analyzed.');}catch(error){toast(error.message,'error');$('#style-report').textContent=error.message;}});
   $('#editor-project').addEventListener('change',async e=>{state.activeProject=e.target.value;try{state.assets=await api(`/api/projects/${state.activeProject}/assets`);}catch{state.assets=[];}prepareEditor();});
   $('#review-project').addEventListener('change',prepareReview);
   $('#srt-file').addEventListener('change',importSrt);$('#add-segment').addEventListener('click',addSegment);$('#add-caption').addEventListener('click',()=>{$('#caption-list').insertAdjacentHTML('beforeend',captionRow());bindCaptionRemoval();$('.caption-text',$('#caption-list').lastElementChild)?.focus();});

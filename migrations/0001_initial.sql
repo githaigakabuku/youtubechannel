@@ -21,3 +21,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   render_config_json TEXT NOT NULL DEFAULT '{}', exit_status INTEGER,
   approval_status TEXT, approval_note TEXT
 );
+
+CREATE TABLE IF NOT EXISTS style_references (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  file_name TEXT NOT NULL, path TEXT NOT NULL, report_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

@@ -1,4 +1,4 @@
-# YouCash Studio — Shorts MVP Blueprint
+# YouCash Studio — Product Notes and Operating Rules
 
 **Project:** YouCash  
 **MVP:** Local-first YouTube Shorts production studio  
@@ -408,164 +408,24 @@ Use localhost binding by default. Do not bind to `0.0.0.0` or expose the app pub
 
 ## 10. Build phases and small verification gates
 
-**Working rule:** Complete one phase, run its checks, inspect the result and commit it before moving on. If a check fails, fix it before adding another feature. Keep explanations beginner-friendly because this project is also a Rust learning exercise.
-
-### Phase 0 — Environment check
-
-Tasks:
-- Confirm `rustc`, `cargo`, FFmpeg and FFprobe are installed.
-- Create the repository and `.gitignore`.
-- Create `workspace/` directories.
-
-Verification:
-- `rustc --version` succeeds.
-- `cargo --version` succeeds.
-- `ffmpeg -version` succeeds.
-- `ffprobe -version` succeeds.
-- `workspace/` exists and is ignored by Git.
-
-### Phase 1 — Rust server foundation
-
-Tasks:
-- Initialise Cargo project.
-- Add Axum, Tokio, tracing and tracing-subscriber.
-- Implement `/` and `/health`.
-- Serve the static UI shell.
-
-Verification:
-- `cargo fmt --check`
-- `cargo test`
-- Start the app and `curl http://127.0.0.1:<port>/health` returns a healthy response.
-- Browser opens the dashboard shell.
-
-### Phase 2 — Project creation and persistence
-
-Tasks:
-- Add SQLite and migration.
-- Create/list/read projects.
-- Validate project title, duration and output profile.
-
-Verification:
-- Create a project through the UI/API.
-- Restart the server; project still exists.
-- Invalid duration and malformed JSON return useful errors.
-
-### Phase 3 — Local asset inbox and rights ledger
-
-Tasks:
-- Scan only the configured `workspace/inbox/` directory.
-- Use FFprobe to read metadata.
-- Save asset records and rights information.
-- Prevent path traversal and arbitrary filesystem access.
-
-Verification:
-- Import a test MP4 and see its duration/resolution.
-- Reject unsupported or corrupt input with a clear message.
-- An unresolved asset is blocked from the publish-ready render.
-- A path outside the workspace is rejected.
-
-### Phase 4 — POV timeline and caption model
-
-Tasks:
-- Create and validate the JSON timeline.
-- Implement hook text for 0–3 seconds.
-- Support ordered clip segments, crop-to-fill, SRT captions and one music track.
-- Add safe-zone settings for captions.
-
-Verification:
-- Valid timeline passes tests.
-- Overlapping/negative/out-of-range timing is rejected or explicitly resolved.
-- Missing assets and missing rights records block final render.
-- A sample SRT parses correctly.
-
-### Phase 5 — FFmpeg renderer
-
-Tasks:
-- Construct FFmpeg arguments safely.
-- Render 1080 × 1920 at 30 fps.
-- Add hook text, captions, voice/music mix and audio fades.
-- Capture render progress and process errors.
-
-Verification:
-- A 20–45 second test project renders to MP4.
-- FFprobe confirms width 1080, height 1920 and expected duration.
-- Output audio and captions are present.
-- Render failure updates the job to `failed` and displays a useful message.
-- Confirm the app has not read the whole input video into memory.
-
-### Phase 6 — Preview and human approval
-
-Tasks:
-- Show render in browser.
-- Add approve/reject action and decision note.
-- Record approved export path and render configuration.
-
-Verification:
-- Rejected export cannot enter the publishing queue.
-- Approved export has a saved approval record.
-- A changed timeline creates a new render/version and does not overwrite the old approved file silently.
-
-### Phase 7 — First format test
-
-Produce three test Shorts using original or documented licensed footage:
-
-1. Fantasy/storytelling POV.
-2. A short explanatory/commentary POV.
-3. A different pacing/caption treatment to compare retention.
-
-Verification:
-- Watch each export on a phone-sized preview.
-- Check the opening frame, hook readability, captions, sound levels, safe zones and ending.
-- Record the format preset and actual render time.
-- Do not publish until asset rights and channel approval are complete.
-
-### Phase 8 — AI assistance (after deterministic rendering works)
-
-Add optional agents with narrow jobs:
-
-- Hook assistant: proposes several original hooks.
-- Script assistant: drafts a short narration from creator notes.
-- Caption assistant: turns approved narration/transcript into caption segments.
-- Edit planner: suggests a timeline using only assets already in the project.
-- Quality assistant: checks missing captions, duration, silence, black frames and rights status.
-
-All agent output is a draft. A human edits and approves it. The agent cannot override the asset-rights gate or call arbitrary shell commands.
-
-### Phase 9 — YouTube publishing (later)
-
-- Add YouTube OAuth for a channel the company controls.
-- Upload only approved exports.
-- Start with private/unlisted test uploads and check processing, restrictions and playback.
-- Add scheduling after the upload flow is reliable.
-- Store tokens securely; do not put OAuth secrets in Git or project JSON.
-
-Publishing is intentionally not part of the first proof of concept.
+The current implementation roadmap and architecture decisions live in [arctchitecture.md](arctchitecture.md), which is the source of truth for phase order. That document replaces the original MVP-only phases below. Preserve existing work, complete one phase at a time, and run its acceptance checks before starting the next. Do not assume Git commits are available in restricted workspaces.
 
 ---
 
 ## 11. Local development workflow
 
-1. Put a short original/licensed test clip in `workspace/inbox/`.
-2. Add a matching rights record.
-3. Start the Rust server.
-4. Create a project in the browser.
-5. Scan the inbox and select an asset.
-6. Enter an original POV hook and captions.
-7. Save the timeline.
-8. Render at 1080 × 1920.
-9. Preview on desktop and phone-sized dimensions.
-10. Approve or reject and save the result.
+For the current editor, see the running instructions in [README.md](README.md). For the three-hour-to-ten-Shorts product workflow, follow [arctchitecture.md](arctchitecture.md). The architecture plan begins with a manually edited Short, then builds source registration, resumable transcription, candidate review, and rendering verification.
 
-Suggested initial checks before every commit:
+Current checks before finishing a code phase:
 
 ```bash
 cargo fmt --check
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
+cargo test --offline
+cargo clippy --offline --all-targets --all-features -- -D warnings
+node --check web/app.js
 ```
 
-Run Clippy after the initial project compiles; do not let warnings distract from understanding the first small Rust steps.
-
+Do not report a server/browser smoke check as complete if the environment prevents localhost binding. Record that limitation and run it in an environment where localhost is available.
 ---
 
 ## 12. Two-month channel experiment
@@ -623,66 +483,7 @@ The first MVP is complete when all of the following are true:
 
 ## 14. Coding-agent execution prompt
 
-Copy this prompt into the coding agent after creating the `youcash` repository. The agent should implement **Phase 0 and Phase 1 only**, then stop and report. Do not ask it to build the whole product in one pass.
-
-```text
-You are the implementation agent for YouCash Studio, a local-first Rust application
-for preparing original/licensed YouTube Shorts.
-
-SOURCE OF TRUTH:
-- Read YouCash_Shorts_MVP_Blueprint.md before changing files.
-- Follow its architecture, safety rules and phase gates.
-- Implement only Phase 0 and Phase 1 in this task.
-
-WORKING STYLE:
-- This is also a Rust learning project. Keep changes small and explain the Rust
-  concepts introduced in each phase in plain language.
-- Inspect the existing repository before editing. Do not overwrite working code.
-- Do not invent completed tests or claim a command passed unless you ran it.
-- After each small implementation step, run the relevant check.
-- Prefer simple, readable code over abstractions or premature architecture.
-
-PHASE 0:
-1. Inspect installed Rust/Cargo/FFmpeg/FFprobe tools.
-2. Initialise the Cargo project only if one does not already exist.
-3. Create the workspace directories and .gitignore.
-4. Ensure media, renders, tokens, secrets and local databases are not committed.
-5. Report exact tool versions and any missing prerequisites.
-
-PHASE 1:
-1. Implement a minimal Axum + Tokio server.
-2. Implement GET / and GET /health.
-3. Serve a small static dashboard shell from web/.
-4. Add tracing and useful startup/error logging.
-5. Bind to 127.0.0.1 by default, not 0.0.0.0.
-6. Keep dependencies minimal and choose current compatible versions.
-
-VERIFICATION REQUIRED:
-- cargo fmt --check
-- cargo test
-- Start the app and call /health with curl.
-- Open the root route or verify its HTML response.
-- Confirm local workspace/media directories are ignored by Git.
-
-SAFETY / SCOPE:
-- Do not add yt-dlp, scraping, movie/TV downloading, copyright-detection evasion,
-  YouTube OAuth or auto-publishing.
-- Do not add an LLM agent yet.
-- Do not implement rendering yet.
-- Do not load video files into memory.
-
-STOP CONDITION:
-After Phase 1 passes, stop. Do not start Phase 2 without a new instruction.
-
-FINAL REPORT:
-- Files created/changed.
-- Commands actually run and their results.
-- Endpoint test result.
-- Any warnings or blockers.
-- Rust concepts introduced.
-- Exact next small step (Phase 2), without implementing it.
-```
-
+Before implementation, read [arctchitecture.md](arctchitecture.md), inspect the current repository and report the active phase. Preserve uncommitted changes. Implement only the next unfinished phase and its tests. Keep local media, databases, API keys, OAuth tokens and renders out of Git. Use configured source roots and canonical path validation. Do not load full video files into memory, call shell strings, publish without human approval, or claim checks that were not run. If sandbox access blocks a needed check or Git operation, complete independent work and report the exact limit.
 ---
 
 ## 15. Official references

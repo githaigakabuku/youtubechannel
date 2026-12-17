@@ -16,7 +16,7 @@ cargo run
 
 Open <http://127.0.0.1:3000>. The server binds to loopback only. Set `YOUCASH_PORT` to choose a different local port. The SQLite database and working files are created under `workspace/`.
 
-Put authorised audio or video in `workspace/inbox/`. The app scans only that directory and streams previews from it. It does not download media or publish to YouTube.
+Put authorised audio or video in `workspace/inbox/`. The app scans only that directory and streams previews from it. To register source files from another local folder, set `YOUCASH_SOURCE_DIRS` to one or more allowed directories (use the platform's path-list separator). It does not download media or publish to YouTube.
 
 ## Make a Short
 
@@ -26,6 +26,30 @@ Put authorised audio or video in `workspace/inbox/`. The app scans only that dir
 4. Save the editing plan and render. The export is H.264/AAC at 1080 × 1920 and 30 fps.
 5. Watch the streamed preview, check captions, sound, safe zones, and rights, then approve or reject with a note.
 
+## Find moments in a long source
+
+The Short Builder has a long-source panel with a folder browser. Choose a video from `workspace/inbox/`, your home `Downloads/` folder, or a directory in `YOUCASH_SOURCE_DIRS`, then register it and start analysis. Registration canonicalizes the path and keeps the original video in place. The source must contain both video and audio.
+
+Transcription uses the local Whisper CLI and cached model. The default is `base`; set `YOUCASH_WHISPER_MODEL` to another cached model name if desired. Set `YOUCASH_WHISPER_BIN` if the CLI is not named `whisper`, and `WHISPER_MODEL_DIR` if models are not in `~/.cache/whisper`. Audio is processed in ten-minute chunks with two seconds of overlap, and progress/transcript are retained in the local database. The machine needs FFmpeg, FFprobe, the Whisper CLI and the selected model already installed; offline analysis does not download a model.
+
+Candidate ranking is optional and sends transcript text only to the OpenAI Responses API. In the Short Builder, paste your key under **OpenAI moment suggestions**, set the per-job spend limit, and select **Check connection & save**. This sends a small test request to OpenAI and may incur a small charge. After a successful check, the key is held in server memory until YouCash exits; it is not saved to the browser or workspace. Restarting YouCash clears it.
+
+Alternatively, configure the key and a positive per-job spend ceiling in the server environment before starting YouCash:
+
+```sh
+export OPENAI_API_KEY='your-key'
+export YOUCASH_AI_MAX_COST_USD='1.00'
+# Optional: choose another model or adjust the estimate rates for your account.
+export OPENAI_MODEL='gpt-6.2-sol'
+# export YOUCASH_AI_INPUT_USD_PER_MILLION='2'
+# export YOUCASH_AI_OUTPUT_USD_PER_MILLION='10'
+cargo run
+```
+
+Without a key or spend ceiling, transcription is preserved and the job waits for provider configuration. After setting up the provider, choose **Analyze / resume** to rank the saved transcript. Candidate suggestions are drafts. Selecting one creates editable source timing, caption cues, and a POV hook in the existing editor; it does not clear the asset rights gate or replace human review. A source registered for analysis is not automatically rights-cleared.
+
+The first implementation returns up to ten transcript-based candidate moments. It does not yet analyze visual scenes, automatically identify caption styling from the source, or guarantee that a three-hour job finishes within a particular time. Measure those on representative footage before relying on the full milestone.
+
 Final rendering and approval require an approved rights record, YouTube permission, commercial-use permission, and an unexpired date. Licensed, written-permission, public-domain, or review-commentary records need evidence. A short clip is not automatically cleared; review-commentary still requires human assessment.
 
 Each render gets a unique file and job record. Changing the timeline clears its current approval without overwriting the previous rendered file. Changing the rights record for an asset used by a project also clears its approval.
@@ -34,7 +58,7 @@ Each render gets a unique file and job record. Changing the timeline clears its 
 
 ```sh
 cargo fmt --check
-cargo test
+cargo test --offline
 cargo clippy --all-targets --all-features -- -D warnings
 node --check web/app.js
 ```

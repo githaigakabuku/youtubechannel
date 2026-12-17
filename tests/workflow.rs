@@ -50,6 +50,24 @@ async fn wait_for_job(app: &axum::Router, job_id: &str) -> Value {
     job
 }
 
+async fn upload_file(app: &axum::Router, uri: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/octet-stream")
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
 fn make_test_clip(path: &std::path::Path) {
     let output = Command::new("ffmpeg")
         .args([
@@ -107,6 +125,297 @@ fn make_test_music(path: &std::path::Path) {
         "test music generation failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[tokio::test]
+async fn trusted_folder_browser_lists_videos_and_rejects_parent_traversal() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for directory in ["inbox", "projects", "renders", "temp"] {
+        fs::create_dir_all(root.join("workspace").join(directory)).unwrap();
+    }
+    let clips = root.join("workspace/inbox/clips");
+    fs::create_dir_all(&clips).unwrap();
+    fs::write(clips.join("selected.mp4"), b"video fixture").unwrap();
+    let application = app(AppState::open(root).unwrap());
+
+    let (status, roots) = call(&application, "GET", "/api/local-media/roots", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(roots[0]["id"], "root-0");
+    assert_eq!(roots[0]["label"], "Workspace inbox");
+
+    let (status, folder) = call(
+        &application,
+        "GET",
+        "/api/local-media/root-0?path=clips",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(folder["current_path"], "clips");
+    assert_eq!(folder["videos"][0]["name"], "selected.mp4");
+    assert_eq!(
+        folder["videos"][0]["path"],
+        clips.join("selected.mp4").to_string_lossy().as_ref()
+    );
+
+    let (status, error) = call(&application, "GET", "/api/local-media/root-0?path=..", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error["error"].as_str().unwrap().contains("outside"));
+
+    let (status, provider) = call(&application, "GET", "/api/provider/openai", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(provider.get("api_key").is_none());
+}
+
+#[tokio::test]
+async fn project_uploads_and_style_references_stay_separate() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for directory in ["inbox", "projects", "renders", "temp"] {
+        fs::create_dir_all(root.join("workspace").join(directory)).unwrap();
+    }
+    let local = root.join("local-source.mp4");
+    make_test_clip(&local);
+    let bytes = fs::read(local).unwrap();
+    let application = app(AppState::open(root).unwrap());
+    let (status, project) = call(
+        &application,
+        "POST",
+        "/api/projects",
+        Some(json!({"title":"Upload test","target_duration":20})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = project["id"].as_str().unwrap();
+    let (status, asset) = upload_file(
+        &application,
+        &format!("/api/projects/{id}/assets/upload?filename=local%20clip.mp4"),
+        bytes.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(asset["file_name"], "local_clip.mp4");
+    assert_eq!(asset["review_status"], "unresolved");
+    let (status, _) = call(
+        &application,
+        "GET",
+        &format!("/api/assets/{}/preview", asset["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, reference) = upload_file(
+        &application,
+        &format!("/api/projects/{id}/style-reference?filename=trend.mp4"),
+        bytes,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(reference["report"]["resolution"], "320 × 240");
+    assert!(reference["report"]["duration_seconds"].as_f64().unwrap() > 19.0);
+    let (status, listed) = call(
+        &application,
+        "GET",
+        &format!("/api/projects/{id}/assets"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        listed.as_array().unwrap().len(),
+        1,
+        "a style reference must not become renderable project footage"
+    );
+    let (status, preview) = call(
+        &application,
+        "GET",
+        &format!("/api/projects/{id}/style-reference/preview"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview, Value::Null);
+}
+
+#[tokio::test]
+async fn one_minute_edit_accepts_three_clipped_story_beats() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for directory in ["inbox", "projects", "renders", "temp"] {
+        fs::create_dir_all(root.join("workspace").join(directory)).unwrap();
+    }
+    make_test_clip(&root.join("workspace/inbox/one-minute-source.mp4"));
+    let application = app(AppState::open(root).unwrap());
+    let (status, project) = call(
+        &application,
+        "POST",
+        "/api/projects",
+        Some(json!({"title":"One minute format","target_duration":60})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = project["id"].as_str().unwrap();
+    let (status, assets) = call(
+        &application,
+        "POST",
+        &format!("/api/projects/{id}/assets/scan"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let asset = assets[0]["id"].as_str().unwrap();
+    let (status, saved) = call(
+        &application,
+        "PUT",
+        &format!("/api/projects/{id}/timeline"),
+        Some(json!({
+            "version":1,"project_id":id,"output":{"width":1080,"height":1920,"fps":30,"duration_seconds":60},
+            "hook":"A choice changed everything.","music_asset_id":null,"captions":[],
+            "segments":[
+                {"asset_id":asset,"source_in":0,"source_out":20,"timeline_start":0,"timeline_end":20},
+                {"asset_id":asset,"source_in":0,"source_out":20,"timeline_start":20,"timeline_end":40},
+                {"asset_id":asset,"source_in":0,"source_out":20,"timeline_start":40,"timeline_end":60}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a one-minute sequence should save");
+    assert_eq!(saved["segments"].as_array().unwrap().len(), 3);
+    assert_eq!(saved["output"]["duration_seconds"], 60);
+}
+
+#[tokio::test]
+async fn long_source_registers_previews_and_transcribes_resumably() {
+    struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, value) in self.0.drain(..) {
+                if let Some(value) = value {
+                    std::env::set_var(key, value);
+                } else {
+                    std::env::remove_var(key);
+                }
+            }
+        }
+    }
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for directory in ["inbox", "projects", "renders", "temp"] {
+        fs::create_dir_all(root.join("workspace").join(directory)).unwrap();
+    }
+    let source_path = root.join("workspace/inbox/long-source.mp4");
+    make_test_clip(&source_path);
+    let fake_model = root.join("fake-models");
+    fs::create_dir_all(&fake_model).unwrap();
+    fs::write(fake_model.join("base.pt"), b"mock-cache-marker").unwrap();
+    let fake_whisper = root.join("fake-whisper");
+    fs::write(
+        &fake_whisper,
+        "#!/bin/sh\ninput=\"$1\"\nout=\"${input%.wav}.json\"\nprintf '%s' '{\"segments\":[{\"start\":2.0,\"end\":8.0,\"text\":\"Hello from the long source.\",\"words\":[]}]}' > \"$out\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&fake_whisper, fs::Permissions::from_mode(0o755)).unwrap();
+    let keys = [
+        "OPENAI_API_KEY",
+        "WHISPER_MODEL_DIR",
+        "YOUCASH_WHISPER_BIN",
+        "YOUCASH_WHISPER_MODEL",
+    ];
+    let _restore = RestoreEnv(
+        keys.into_iter()
+            .map(|key| (key, std::env::var_os(key)))
+            .collect(),
+    );
+    std::env::set_var("OPENAI_API_KEY", "");
+    std::env::set_var("WHISPER_MODEL_DIR", &fake_model);
+    std::env::set_var("YOUCASH_WHISPER_BIN", &fake_whisper);
+    std::env::set_var("YOUCASH_WHISPER_MODEL", "base");
+
+    let application = app(AppState::open(root).unwrap());
+    let (status, project) = call(
+        &application,
+        "POST",
+        "/api/projects",
+        Some(json!({"title":"Long source","target_duration":30})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = project["id"].as_str().unwrap();
+    let (status, source) = call(
+        &application,
+        "POST",
+        &format!("/api/projects/{project_id}/sources"),
+        Some(json!({"path":source_path})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let source_id = source["id"].as_str().unwrap();
+    assert_eq!(source["width"], 320);
+    assert_eq!(source["height"], 240);
+
+    let range_response = application
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/sources/{source_id}/preview"))
+                .header("range", "bytes=0-31")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(range_response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        range_response.headers()["content-range"]
+            .to_str()
+            .unwrap()
+            .split('/')
+            .count(),
+        2
+    );
+    drop(range_response);
+
+    let (status, job) = call(
+        &application,
+        "POST",
+        &format!("/api/sources/{source_id}/analyze"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job_id = job["id"].as_str().unwrap();
+    let mut finished = Value::Null;
+    for _ in 0..600 {
+        let (_, current) = call(
+            &application,
+            "GET",
+            &format!("/api/analysis-jobs/{job_id}"),
+            None,
+        )
+        .await;
+        finished = current;
+        if !matches!(finished["state"].as_str(), Some("queued" | "running")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        finished["state"], "awaiting_provider",
+        "transcription should finish without an API key"
+    );
+    let (status, transcript) = call(
+        &application,
+        "GET",
+        &format!("/api/sources/{source_id}/transcript?limit=10"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(transcript[0]["start_ms"], 2000);
+    assert_eq!(transcript[0]["text"], "Hello from the long source.");
 }
 
 #[tokio::test]
@@ -197,7 +506,8 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
         "output":{"width":1080,"height":1920,"fps":30,"duration_seconds":20},
         "hook":"POV: the story begins here.",
         "segments":[{"asset_id":asset_id,"source_in":0.0,"source_out":20.0,"timeline_start":0.0,"timeline_end":20.0}],
-        "captions":[{"text":"An original caption","start":4.0,"end":7.0}],"music_asset_id":null
+        "captions":[{"text":"An original caption","start":4.0,"end":7.0}],"music_asset_id":null,
+        "style":{"caption_color":"#FFCC00","caption_position":"center","caption_size":64}
     });
     let mut invalid_timeline = timeline.clone();
     invalid_timeline["segments"][0]["timeline_start"] = json!(0.5);
@@ -268,6 +578,7 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["hook"], "POV: the story begins here.");
+    assert_eq!(saved["style"]["caption_color"], "#FFCC00");
 
     let (status, queued) = call(
         &application,
