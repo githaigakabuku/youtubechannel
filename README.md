@@ -50,6 +50,8 @@ Without a key or spend ceiling, transcription is preserved and the job waits for
 
 The first implementation returns up to ten transcript-based candidate moments. It does not yet analyze visual scenes, automatically identify caption styling from the source, or guarantee that a three-hour job finishes within a particular time. Measure those on representative footage before relying on the full milestone.
 
+Product briefs for the requested caption/hook/music defaults and long-form workflow are in [docs/video-workflow.md](docs/video-workflow.md). Free hosted-model options, current provider limitations, and the adapter gap are documented in [docs/freetrial.md](docs/freetrial.md).
+
 Final rendering and approval require an approved rights record, YouTube permission, commercial-use permission, and an unexpired date. Licensed, written-permission, public-domain, or review-commentary records need evidence. A short clip is not automatically cleared; review-commentary still requires human assessment.
 
 Each render gets a unique file and job record. Changing the timeline clears its current approval without overwriting the previous rendered file. Changing the rights record for an asset used by a project also clears its approval.
