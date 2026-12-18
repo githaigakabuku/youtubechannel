@@ -153,17 +153,31 @@
           <button type="button" class="create-button small" id="register-selected-source" disabled>Register selected video →</button>
         </section>
         <section class="provider-settings">
-          <div class="section-title-row"><div><h4>OpenAI moment suggestions</h4><p>Optional. The service receives transcript text, not your video.</p></div></div>
+          <div class="section-title-row"><div><h4>AI agent team</h4><p>Moment Scout finds clips, then Hook Writer drafts a POV hook. Both read transcript text only.</p></div></div>
+          <p class="agent-team-note">Each role has its own instructions and may use a different provider, key, and model. Configure both roles separately or let Hook Writer reuse Moment Scout's provider.</p>
           <p id="provider-status" class="provider-status" role="status" aria-live="polite">Checking provider setup…</p>
           <form id="provider-settings-form">
-            <label for="openai-api-key">OpenAI API key</label>
-            <input id="openai-api-key" name="api_key" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="Paste your key here" required>
-            <label for="openai-model">Model</label>
-            <input id="openai-model" name="model" type="text" maxlength="100" value="gpt-6.2-sol" required>
-            <label for="openai-max-cost">Maximum AI spend per analysis job (USD)</label>
-            <input id="openai-max-cost" name="max_cost_usd" type="number" min="0.01" step="0.01" value="1.00" required>
-            <p class="field-hint">Checking sends a small test request to OpenAI and may incur a small charge. A successful key is kept in server memory only until YouCash restarts.</p>
-            <button type="submit" class="secondary-button small" id="check-openai">Check connection &amp; save</button>
+            <label for="agent-id">Agent role</label>
+            <select id="agent-id" name="agent_id">
+              <option value="moment-scout">Moment Scout</option>
+              <option value="hook-writer">Hook Writer</option>
+            </select>
+            <label for="ai-provider">Provider</label>
+            <select id="ai-provider" name="provider">
+              <option value="gemini">Google Gemini API (free-tier model)</option>
+              <option value="groq">GroqCloud</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="openai">OpenAI</option>
+              <option value="ollama">Ollama (local, no internet)</option>
+            </select>
+            <label for="provider-api-key"><span id="provider-key-label">Gemini</span> API key</label>
+            <input id="provider-api-key" name="api_key" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="Paste your provider key here" required>
+            <label for="provider-model">Model ID</label>
+            <input id="provider-model" name="model" type="text" maxlength="128" value="gemini-4-hydrogen" required>
+            <label for="provider-max-cost">Per-job estimated AI spend limit (USD)</label>
+            <input id="provider-max-cost" name="max_cost_usd" type="number" min="0.01" step="0.01" value="1.00" required>
+            <p class="field-hint">Connection check sends one small test request. The key stays in server memory until restart. This estimate is not a provider billing cap; confirm the selected model is on your free tier. Free-tier usage estimates can be set to zero with server environment variables, which disables this estimate guard. Free Gemini prompts may be used to improve Google's services, so do not send sensitive transcripts.</p>
+            <button type="submit" class="secondary-button small" id="check-provider">Test provider &amp; save in memory</button>
           </form>
         </section>
       </div>`);
@@ -200,11 +214,10 @@
       if (event.target.closest('#register-selected-source')) registerSelectedSource();
     });
     $('#provider-settings-form').addEventListener('submit', checkOpenAiSettings);
+    $('#ai-provider').addEventListener('change', updateProviderDefaults);
+    $('#agent-id').addEventListener('change', () => loadProviderStatus().catch(showProviderStatusError));
     loadLocalMediaRoots().catch(showLocalMediaError);
-    loadProviderStatus().catch(error => {
-      $('#provider-status').textContent = `Could not read provider status: ${error.message}`;
-      $('#provider-status').classList.add('error');
-    });
+    loadProviderStatus().catch(showProviderStatusError);
   }
   async function loadLocalMediaRoots() {
     const roots = await api('/api/local-media/roots');
@@ -266,37 +279,74 @@
     }
   }
   async function loadProviderStatus() {
-    const status = await api('/api/provider/openai');
+    const agentId = $('#agent-id').value;
+    const status = await api(`/api/providers/status?agent_id=${encodeURIComponent(agentId)}`);
     const limit = status.max_cost_usd == null ? '' : ` · $${Number(status.max_cost_usd).toFixed(2)} per job`;
     $('#provider-status').textContent = status.configured
-      ? `Configured (${status.model || 'OpenAI model'}${limit}).`
-      : 'Not configured. Paste a key below to check it and enable ranking.';
+      ? `Configured: ${providerLabel(status.provider)} · ${status.model || 'model not reported'}${limit}.`
+      : 'Not configured. Choose a provider, paste its key, and test the connection.';
     $('#provider-status').classList.toggle('configured', status.configured);
-    if (status.model) $('#openai-model').value = status.model;
-    if (status.max_cost_usd != null) $('#openai-max-cost').value = Number(status.max_cost_usd).toFixed(2);
+    if (status.provider && [...$('#ai-provider').options].some(option => option.value === status.provider)) {
+      $('#ai-provider').value = status.provider;
+    }
+    updateProviderDefaults(false);
+    if (status.model) $('#provider-model').value = status.model;
+    if (status.max_cost_usd != null) $('#provider-max-cost').value = Number(status.max_cost_usd).toFixed(2);
+  }
+  function showProviderStatusError(error) {
+    $('#provider-status').textContent = `Could not read provider status: ${error.message}`;
+    $('#provider-status').classList.add('error');
+  }
+  const providerDefaults = {
+    gemini: { label: 'Gemini', model: 'gemini-4-hydrogen' },
+    groq: { label: 'GroqCloud', model: 'openai/gpt-oss-20b' },
+    openrouter: { label: 'OpenRouter', model: 'google/gemma-4-26b-a4b:free' },
+    openai: { label: 'OpenAI', model: 'gpt-6.2-sol' },
+    ollama: { label: 'Ollama (local)', model: 'qwen2.5:3b' }
+  };
+  function providerLabel(provider) { return providerDefaults[provider]?.label || 'Provider'; }
+  function updateProviderDefaults(resetModel = true) {
+    const provider = $('#ai-provider').value;
+    const settings = providerDefaults[provider];
+    if (!settings) return;
+    const local = provider === 'ollama';
+    $('#provider-key-label').textContent = local ? 'Local (no key needed)' : settings.label;
+    if (resetModel) $('#provider-model').value = settings.model;
+    const keyInput = $('#provider-api-key');
+    keyInput.required = !local;
+    keyInput.disabled = local;
+    if (local) keyInput.value = '';
+    keyInput.placeholder = local ? 'No API key needed for local Ollama' : `Paste your ${settings.label} API key here`;
   }
   async function checkOpenAiSettings(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const button = $('#check-openai');
+    const button = $('#check-provider');
     const status = $('#provider-status');
     button.disabled = true;
     status.classList.remove('error', 'configured');
-    status.textContent = 'Checking the API key with OpenAI…';
+    const provider = String(data.get('provider'));
+    status.textContent = `Testing ${providerLabel(provider)} connection…`;
     try {
-      const result = await api('/api/provider/openai/check', {
+      const result = await api('/api/providers/check', {
         method: 'POST',
         body: JSON.stringify({
-          api_key: data.get('api_key'),
+          provider,
+          agent_id: String(data.get('agent_id')),
+          api_key: String(data.get('api_key') || ''),
           model: String(data.get('model')).trim(),
           max_cost_usd: Number(data.get('max_cost_usd'))
         })
       });
-      $('#openai-api-key').value = '';
-      status.textContent = `Connection passed. ${result.model} is ready with a $${Number(result.max_cost_usd).toFixed(2)} per-job limit. Key held in server memory only.`;
+      $('#provider-api-key').value = '';
+      if (provider === 'ollama') {
+        status.textContent = `Connection passed. ${providerLabel(result.provider)} · ${result.model}; runs locally only during analysis and unloads after 2 minutes.`;
+      } else {
+        status.textContent = `Connection passed. ${providerLabel(result.provider)} · ${result.model}; estimated job limit $${Number(result.max_cost_usd).toFixed(2)}. Key held in server memory only.`;
+      }
       status.classList.add('configured');
-      toast('OpenAI connection verified. Click Analyze / resume on a source to rank its transcript.');
+      toast(`${providerLabel(result.provider)} connection verified. Analyze / resume runs Moment Scout and Hook Writer.`);
     } catch (error) {
       status.textContent = `Connection check failed: ${error.message}`;
       status.classList.add('error');
@@ -310,14 +360,43 @@
   async function loadCandidates(sourceId){const candidates=await api(`/api/sources/${sourceId}/candidates`);const card=$(`[data-source="${CSS.escape(sourceId)}"]`);if(!card)return;const box=card.querySelector('[data-candidates]');box.innerHTML=candidates.length?`<h4>Candidate moments (${candidates.length})</h4>${candidates.map((c,i)=>`<article class="candidate-card"><div><strong>${String(i+1).padStart(2,'0')} · ${formatClock(c.start_ms)}–${formatClock(c.end_ms)}</strong><span class="candidate-score">${Math.round(c.score*100)}%</span></div><p>${esc(c.why_watch)}</p><p class="candidate-hook">Hook idea: ${esc(c.hook)}</p>${c.context_needed?`<small>Context: ${esc(c.context_needed)}</small>`:''}<div><button type="button" class="secondary-button small" data-preview-time="${c.start_ms}">Preview moment</button> <button type="button" class="create-button small" data-use-candidate="${esc(c.id)}">Use this moment</button></div></article>`).join('')}`:'<div class="timeline-empty">No candidates yet. Run Analyze / resume.</div>';box.querySelectorAll('[data-preview-time]').forEach(button=>button.addEventListener('click',()=>{const video=card.querySelector('video');video.currentTime=Number(button.dataset.previewTime)/1000;video.play().catch(()=>{});}));box.querySelectorAll('[data-use-candidate]').forEach(button=>button.addEventListener('click',()=>useCandidate(button.dataset.useCandidate)));}
   function formatClock(ms){const total=Math.floor(Number(ms)/1000),h=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`;}
   async function useCandidate(candidateId){try{await api(`/api/candidates/${candidateId}/use`,{method:'POST',body:JSON.stringify({})});await refresh();setView('editor');await prepareEditor();toast('Candidate loaded into the editor. Check rights, captions, hook, and clip timing before rendering.');}catch(error){toast(error.message,'error');}}
+  function continuationValues(values, usable) {
+    const out=[]; let previous=null;
+    for (const value of values) {
+      const asset=usable.find(a=>a.id===value.asset_id);
+      const originalIn=Number(value.source_in)||0;
+      let sourceIn=originalIn;
+      let sourceOut=Number(value.source_out);
+      if(!Number.isFinite(sourceOut)||sourceOut<=sourceIn) sourceOut=Math.min(20,Number(asset?.duration)||20);
+      if(previous&&value.asset_id&&previous.assetId===value.asset_id&&Math.abs(originalIn-previous.originalIn)<0.001){
+        const length=Math.max(0.1,sourceOut-originalIn);
+        sourceIn=previous.sourceOut;
+        const maxOut=Number(asset?.duration)||Infinity;
+        sourceOut=Math.min(sourceIn+length,maxOut>sourceIn?maxOut:sourceIn+length);
+      }
+      out.push({...value,source_in:sourceIn,source_out:sourceOut});
+      previous=value.asset_id?{assetId:value.asset_id,originalIn,sourceOut}:null;
+    }
+    return out;
+  }
+  function applyContinuation(){
+    const rows=$$('.segment-row',$('#segment-list'));if(!rows.length)return;
+    const values=rows.map(row=>({asset_id:row.querySelector('.segment-asset').value,source_in:Number(row.querySelector('.segment-in').value),source_out:Number(row.querySelector('.segment-out').value)}));
+    const fixed=continuationValues(values,state.assets);
+    rows.forEach((row,i)=>{row.querySelector('.segment-in').value=fixed[i].source_in;row.querySelector('.segment-out').value=fixed[i].source_out;});
+    updateSequenceTotal();
+  }
+  function bindSegmentRow(row){
+    row.querySelectorAll('.segment-in,.segment-out').forEach(input=>input.addEventListener('input',updateSequenceTotal));
+    row.querySelector('.segment-asset').addEventListener('change',()=>{const asset=state.assets.find(a=>a.id===row.querySelector('.segment-asset').value);if(asset){const out=row.querySelector('.segment-out');out.max=asset.duration;out.placeholder=`max ${asset.duration.toFixed(1)}s`;}applyContinuation();});
+    row.querySelector('.remove-button').addEventListener('click',()=>{row.remove();renumberSegments();updateSequenceTotal();});
+  }
   function renderSegments(existing=[]) {
     const box=$('#segment-list'); if(!state.assets.length){box.innerHTML='<div class="timeline-empty">Scan your inbox in Asset library to load project clips.</div>';return;}
     const usable=state.assets;
-    const values=existing.length?existing:[{asset_id:'',source_in:0,source_out:Math.min(20,usable[0]?.duration||20)}];
+    const values=continuationValues(existing.length?existing:[{asset_id:'',source_in:0,source_out:Math.min(20,usable[0]?.duration||20)}],usable);
     box.innerHTML=values.map((v,i)=>`<div class="segment-row"><div class="segment-index"><b>${String(i+1).padStart(2,'0')}</b><select class="segment-asset" aria-label="Clip ${i+1}"><option value="">Choose asset</option>${usable.map(a=>`<option value="${esc(a.id)}" ${a.id===v.asset_id?'selected':''} ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="${Number(v.source_in)||0}" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="${Number(v.source_out)||20}" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`).join('');
-    $$('.remove-button',box).forEach(btn=>btn.addEventListener('click',()=>{btn.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();}));
-    box.querySelectorAll('.segment-in,.segment-out').forEach(input=>input.addEventListener('input',updateSequenceTotal));
-    box.querySelectorAll('.segment-asset').forEach(select=>select.addEventListener('change',()=>{const asset=usable.find(a=>a.id===select.value),row=select.closest('.segment-row');if(asset){row.querySelector('.segment-out').max=asset.duration;row.querySelector('.segment-out').placeholder=`max ${asset.duration.toFixed(1)}s`;}}));updateSequenceTotal();
+    $$('.segment-row',box).forEach(bindSegmentRow);updateSequenceTotal();
   }
   function updateSequenceTotal(){const total=$$('.segment-row',$('#segment-list')).reduce((sum,row)=>sum+Math.max(0,Number(row.querySelector('.segment-out').value)-Number(row.querySelector('.segment-in').value)),0);$('#timeline-total').textContent=`Sequence total: ${total.toFixed(1)}s / ${$('#duration-select').value||'—'}s`;}
   function renumberSegments(){ $$('.segment-index b',$('#segment-list')).forEach((b,i)=>b.textContent=String(i+1).padStart(2,'0')); }
@@ -326,7 +405,7 @@
   function bindCaptionRemoval(){ $$('.caption-row .remove-button').forEach(b=>b.addEventListener('click',()=>b.closest('.caption-row').remove())); }
   async function addSegment(){
     const id=$('#editor-project').value||state.activeProject;if(!id){toast('Create a project first.','error');return;}
-    try{state.assets=await api(`/api/projects/${id}/assets`);const row=document.createElement('div');row.innerHTML=segmentMarkup(state.assets);$('#segment-list').append(row.firstElementChild);renumberSegments();$('.remove-button',$('#segment-list').lastElementChild)?.addEventListener('click',e=>{e.currentTarget.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();});$('#segment-list').lastElementChild.querySelectorAll('.segment-in,.segment-out').forEach(x=>x.addEventListener('input',updateSequenceTotal));updateSequenceTotal();}
+    try{state.assets=await api(`/api/projects/${id}/assets`);const row=document.createElement('div');row.innerHTML=segmentMarkup(state.assets);const segmentRow=row.firstElementChild;$('#segment-list').append(segmentRow);bindSegmentRow(segmentRow);renumberSegments();updateSequenceTotal();}
     catch(e){toast(e.message,'error');}
   }
   function segmentMarkup(assets){return `<div class="segment-row"><div class="segment-index"><b>00</b><select class="segment-asset"><option value="">Choose asset</option>${assets.map(a=>`<option value="${esc(a.id)}" ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="0" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="10" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`;}
@@ -360,14 +439,14 @@
   async function prepareReview(){
     const pId=$('#review-project').value;const p=state.projects.find(x=>x.id===pId);
     if(!p){$('#review-player').innerHTML='<div class="review-empty"><div class="review-play-icon">▷</div><h3>Your next preview will appear here.</h3><p>Render a project from the builder, then return here to review it.</p><button class="text-button" data-view="editor">Open short builder ↗</button></div>';$('#review-meta').textContent='Your export details and rights status will appear here.';return;}
-    if(p.render_path){$('#review-player').innerHTML=`<video class="review-video" controls playsinline preload="metadata" src="/api/projects/${encodeURIComponent(p.id)}/preview"></video>`;$('#review-meta').innerHTML=`<strong>${esc(p.title)}</strong><br>${p.target_duration}s · 1080 × 1920 · H.264 / AAC<br>Status: ${esc(p.approval_status||'awaiting human review')}<br>Export: workspace/renders/<br><span>Watch the entire short and check captions, sound, safe zones and rights notes before deciding.</span>`;}else{$('#review-player').innerHTML='<div class="review-empty"><h3>This project has no completed render yet.</h3><p>Save an editing plan and start the render from the builder.</p></div>';$('#review-meta').textContent='A completed render is required before approval.';}
+    if(p.render_path){$('#review-player').innerHTML=`<video class="review-video" controls playsinline preload="metadata" src="/api/projects/${encodeURIComponent(p.id)}/preview"></video>`;$('#review-meta').innerHTML=`<strong>${esc(p.title)}</strong><br>${p.target_duration}s · 1080 × 1920 · H.264 / AAC<br>Status: ${esc(p.approval_status||'awaiting human review')}<br>Render: workspace/renders/ · Approve to export to Downloads/<br><span>Watch the entire short and check captions, sound, safe zones and rights notes before deciding.</span>`;}else{$('#review-player').innerHTML='<div class="review-empty"><h3>This project has no completed render yet.</h3><p>Save an editing plan and start the render from the builder.</p></div>';$('#review-meta').textContent='A completed render is required before approval.';}
   }
   async function startRender(){
     const id=$('#editor-project').value||state.activeProject;if(!id){toast('Choose a project first.','error');return;}
     try{const queued=await api(`/api/projects/${id}/render`,{method:'POST',body:'{}'});toast('Rendering your Short locally…');let job=queued;const deadline=Date.now()+180000;while(['queued','validating','rendering'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,650));job=await api(`/api/jobs/${queued.id}`);}if(job.status==='failed'){toast(job.error||'Render failed.','error');return;}if(job.status!=='completed'){toast('Render is taking longer than expected. Check Review & export for its status.','error');return;}await refresh();$('#review-project').value=id;setView('review');prepareReview();toast('Render complete. Watch the preview and record your decision.');}
     catch(e){toast(e.message,'error');}
   }
-  async function decision(value){const id=$('#review-project').value;if(!id){toast('Choose a rendered project first.','error');return;}try{const r=await api(`/api/projects/${id}/approval`,{method:'POST',body:JSON.stringify({decision:value,note:$('#approval-note').value.trim()})});await refresh();prepareReview();toast(value==='approved'?'Export approved and saved locally.':'Export rejected. Revise the plan and render a new version.');}catch(e){toast(e.message,'error');}}
+  async function decision(value){const id=$('#review-project').value;if(!id){toast('Choose a rendered project first.','error');return;}try{const r=await api(`/api/projects/${id}/approval`,{method:'POST',body:JSON.stringify({decision:value,note:$('#approval-note').value.trim()})});await refresh();prepareReview();toast(value==='approved'?(r.export_path?`Approved. Video exported to ${r.export_path}`:'Export approved and saved locally.'):'Export rejected. Revise the plan and render a new version.');}catch(e){toast(e.message,'error');}}
 
   setupLocalMediaTools();
   document.addEventListener('click', e => {

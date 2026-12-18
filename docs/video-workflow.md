@@ -1,6 +1,6 @@
 # Video workflow brief
 
-This document records the desired editing defaults for YouCash. It is a product brief for future implementation, not a claim that every step is already available in the app.
+This document records the requested workflow and its current implementation status.
 
 ## Shorts: English transcript to reviewed render
 
@@ -12,7 +12,9 @@ This document records the desired editing defaults for YouCash. It is a product 
 6. If requested, start the selected music after the hook. Keep speech intelligible and mix music below voice. “Trending” is not a rights clearance: only use audio the creator owns, has licensed for the intended use, or can select through a platform feature whose terms permit that use. Record the source and permission; do not fetch or download trending tracks automatically.
 7. Render a draft, preview the complete export, verify captions/audio/framing and rights, and require explicit human approval. Never auto-publish.
 
-The current editor supports manual caption entry and SRT import, hook text, approved music assets, vertical rendering, and rights review. It does not yet automatically ingest a transcript for source analysis, translate speech to English, apply a neon style preset, place the hook in a dedicated white panel, start music at exactly three seconds, or identify licensed trending audio. These are implementation tasks.
+**Implemented:** the renderer shows the hook in a white panel with black text at the top for the first three seconds, applies a purple/cyan outline treatment to captions, and delays the selected rights-approved music bed until after the hook. These are renderer defaults, not user-selectable style presets. Music remains optional and is never discovered or downloaded automatically.
+
+**Still to implement:** importing a supplied transcript directly into source analysis (the editor's SRT import is separate), selecting/forcing English transcription or translation, making the neon treatment configurable, and choosing a trending track through a rights-permitted source. Do not silently translate a transcript or treat trend popularity as permission.
 
 ## Long-form YouTube video
 

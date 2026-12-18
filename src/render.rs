@@ -140,7 +140,7 @@ pub(crate) fn render_to_file(
         .workspace("temp")
         .join(format!("{}-hook.txt", Uuid::new_v4()));
     fs::write(&hookfile, &t.hook)?;
-    let mut vf=format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=white:fontsize=76:line_spacing=10:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y=h*0.30:enable='between(t,0,3)'[v0]",escape_filter_path(&hookfile));
+    let mut vf=format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=black:fontsize=76:line_spacing=10:box=1:boxcolor=white:boxborderw=20:x=(w-text_w)/2:y=h*0.12:enable='between(t,0,3)'[v0]",escape_filter_path(&hookfile));
     let mut prior = "v0".to_string();
     let caption_color = format!("0x{}", &t.style.caption_color[1..]);
     let caption_y = match t.style.caption_position.as_str() {
@@ -155,14 +155,15 @@ pub(crate) fn render_to_file(
         fs::write(&file, &cap.text)?;
         temp_artifacts.0.push(file.clone());
         let next = format!("v{}", i + 1);
-        vf.push_str(&format!(";[{prior}]drawtext=textfile='{}':expansion=none:fontcolor={caption_color}:fontsize={}:line_spacing=8:borderw=3:bordercolor=black@0.9:box=1:boxcolor=black@0.34:boxborderw=16:x=(w-text_w)/2:y={caption_y}:enable='between(t,{:.3},{:.3})'[{next}]",escape_filter_path(&file),t.style.caption_size,cap.start,cap.end));
+        let glow = format!("v{}glow", i + 1);
+        vf.push_str(&format!(";[{prior}]drawtext=textfile='{}':expansion=none:fontcolor={caption_color}:fontsize={}:line_spacing=8:borderw=9:bordercolor=0xB44CFF@0.92:box=1:boxcolor=black@0.34:boxborderw=16:x=(w-text_w)/2:y={caption_y}:enable='between(t,{:.3},{:.3})'[{glow}];[{glow}]drawtext=textfile='{}':expansion=none:fontcolor={caption_color}:fontsize={}:line_spacing=8:borderw=2:bordercolor=0x00E5FF:box=1:boxcolor=black@0.34:boxborderw=16:x=(w-text_w)/2:y={caption_y}:enable='between(t,{:.3},{:.3})'[{next}]",escape_filter_path(&file),t.style.caption_size,cap.start,cap.end,escape_filter_path(&file),t.style.caption_size,cap.start,cap.end));
         prior = next;
     }
     let final_v = prior;
     let has_music = music.is_some();
     if has_music {
         let mi = video_count;
-        filters.push(format!("[{mi}:a:0]volume=0.16,atrim=duration={},afade=t=in:st=0:d=0.4,afade=t=out:st={}:d=0.8[amusic]",t.output.duration_seconds,t.output.duration_seconds.saturating_sub(1)));
+        filters.push(format!("[{mi}:a:0]volume=0.12,adelay=3000|3000,atrim=duration={},asetpts=PTS-STARTPTS,afade=t=in:st=3:d=0.4,afade=t=out:st={}:d=0.8[amusic]",t.output.duration_seconds,t.output.duration_seconds.saturating_sub(1).max(3)));
         filters
             .push("[acat][amusic]amix=inputs=2:duration=first:dropout_transition=2[aout]".into());
     } else {

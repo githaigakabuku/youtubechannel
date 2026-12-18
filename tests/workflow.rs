@@ -128,6 +128,35 @@ fn make_test_music(path: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn agent_catalog_and_provider_configuration_are_key_safe() {
+    let temp = tempdir().unwrap();
+    let application = app(AppState::open(temp.path()).unwrap());
+
+    let (status, agents) = call(&application, "GET", "/api/agents", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(agents[0]["id"], "moment-scout");
+    assert_eq!(agents[1]["id"], "hook-writer");
+
+    let (status, _) = call(
+        &application,
+        "POST",
+        "/api/providers/check",
+        Some(json!({
+            "provider":"unknown",
+            "api_key":"never-store-this",
+            "model":"test-model",
+            "max_cost_usd":1.0
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, provider) = call(&application, "GET", "/api/providers/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(provider.get("api_key").is_none());
+}
+
+#[tokio::test]
 async fn trusted_folder_browser_lists_videos_and_rejects_parent_traversal() {
     let temp = tempdir().unwrap();
     let root = temp.path();
@@ -425,8 +454,12 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
     for directory in ["inbox", "projects", "renders", "temp"] {
         fs::create_dir_all(root.join("workspace").join(directory)).unwrap();
     }
+    let export_dir = temp.path().join("exports");
+    std::env::set_var("YOUCASH_EXPORT_DIR", &export_dir);
     let clip = root.join("workspace/inbox/authorized-test.mp4");
     make_test_clip(&clip);
+    let music = root.join("workspace/inbox/authorized-music.wav");
+    make_test_music(&music);
     let state = AppState::open(root).unwrap();
     let application = app(state);
     let (status, workspace) = call(&application, "GET", "/api/workspace", None).await;
@@ -467,9 +500,21 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(assets.as_array().unwrap().len(), 1);
-    let asset = &assets[0];
+    assert_eq!(assets.as_array().unwrap().len(), 2);
+    let asset = assets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["width"] == 320)
+        .unwrap();
+    let music_asset = assets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["width"] == 0)
+        .unwrap();
     let asset_id = asset["id"].as_str().unwrap().to_owned();
+    let music_asset_id = music_asset["id"].as_str().unwrap().to_owned();
     assert_eq!(asset["width"], 320);
     assert_eq!(asset["height"], 240);
     assert_eq!(asset["review_status"], "unresolved");
@@ -506,7 +551,7 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
         "output":{"width":1080,"height":1920,"fps":30,"duration_seconds":20},
         "hook":"POV: the story begins here.",
         "segments":[{"asset_id":asset_id,"source_in":0.0,"source_out":20.0,"timeline_start":0.0,"timeline_end":20.0}],
-        "captions":[{"text":"An original caption","start":4.0,"end":7.0}],"music_asset_id":null,
+        "captions":[{"text":"An original caption","start":4.0,"end":7.0}],"music_asset_id":music_asset_id,
         "style":{"caption_color":"#FFCC00","caption_position":"center","caption_size":64}
     });
     let mut invalid_timeline = timeline.clone();
@@ -564,6 +609,12 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
 
     let (status, _) = call(&application, "PUT", &format!("/api/assets/{asset_id}/rights"), Some(json!({
         "source":"Original synthetic test footage","rights_basis":"original","allowed_platforms":["youtube"],
+        "commercial_use_allowed":true,"attribution_required":false,"permission_evidence":"creator-owned",
+        "expiry_date":null,"review_status":"approved"
+    }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&application, "PUT", &format!("/api/assets/{music_asset_id}/rights"),Some(json!({
+        "source":"Original synthetic test music","rights_basis":"original","allowed_platforms":["youtube"],
         "commercial_use_allowed":true,"attribution_required":false,"permission_evidence":"creator-owned",
         "expiry_date":null,"review_status":"approved"
     }))).await;
@@ -665,6 +716,12 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(decision["approval_status"], "approved");
+    let exported = decision["export_path"].as_str().unwrap();
+    assert!(std::path::Path::new(exported).is_file());
+    assert_eq!(
+        std::fs::read(exported).unwrap(),
+        std::fs::read(output).unwrap()
+    );
 
     let music_path = root.join("workspace/inbox/original-music.wav");
     make_test_music(&music_path);
@@ -747,6 +804,8 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(second_decision["approval_status"], "approved");
+    assert!(std::path::Path::new(second_decision["export_path"].as_str().unwrap()).is_file());
+    std::env::remove_var("YOUCASH_EXPORT_DIR");
 
     let reopened = app(AppState::open(root).unwrap());
     let (status, persisted) = call(

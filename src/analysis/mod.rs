@@ -36,6 +36,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/sources/{id}/preview", get(source_preview))
         .route("/api/local-media/roots", get(local_media_roots))
         .route("/api/local-media/{root_id}", get(local_media_folder))
+        .route("/api/agents", get(list_agents))
+        .route("/api/providers/status", get(provider_status))
+        .route("/api/providers/check", post(check_provider))
         .route("/api/provider/openai", get(openai_status))
         .route("/api/provider/openai/check", post(check_openai))
 }
@@ -172,87 +175,163 @@ async fn local_media_folder(
 }
 
 #[derive(Deserialize)]
-struct OpenAiCheckRequest {
+struct ProviderCheckRequest {
+    agent_id: Option<String>,
+    provider: Option<String>,
     api_key: String,
     model: Option<String>,
     max_cost_usd: f64,
 }
 #[derive(Serialize)]
-struct OpenAiStatus {
+struct ProviderStatus {
     configured: bool,
+    agent_id: String,
+    provider: Option<String>,
     model: Option<String>,
     max_cost_usd: Option<f64>,
 }
-async fn openai_status(State(s): State<AppState>) -> Result<Json<OpenAiStatus>, ApiError> {
-    let config = s
-        .openai_config
-        .lock()
-        .map_err(|_| ApiError::internal("Provider settings lock was poisoned"))?;
-    let env_key_configured = std::env::var("OPENAI_API_KEY")
-        .ok()
-        .is_some_and(|value| !value.trim().is_empty());
-    let model = config
-        .as_ref()
-        .map(|value| value.model.clone())
-        .or_else(|| {
-            std::env::var("OPENAI_MODEL")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
+#[derive(Serialize)]
+struct AgentInfo {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+}
+async fn list_agents() -> Json<Vec<AgentInfo>> {
+    Json(vec![
+        AgentInfo {
+            id: "moment-scout",
+            name: "Moment Scout",
+            description: "Finds transcript-supported moments and returns source timestamps.",
+        },
+        AgentInfo {
+            id: "hook-writer",
+            name: "Hook Writer",
+            description: "Drafts an original, editable English POV hook for each selected moment.",
+        },
+    ])
+}
+#[derive(Deserialize)]
+struct ProviderStatusQuery {
+    agent_id: Option<String>,
+}
+async fn provider_status(
+    State(s): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<ProviderStatusQuery>,
+) -> Result<Json<ProviderStatus>, ApiError> {
+    let agent_id = query.agent_id.unwrap_or_else(|| "default".into());
+    if !valid_agent_id(&agent_id) {
+        return Err(ApiError::bad("Unknown agent"));
+    }
+    let mut configured = provider::configured_provider(&s, &agent_id, None)
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    if configured.is_none() && agent_id == "hook-writer" {
+        configured = provider::configured_provider(&s, "moment-scout", None)
+            .map_err(|error| ApiError::internal(error.to_string()))?;
+    }
+    let (provider, model, max_cost_usd) = configured
+        .map(|config| {
+            (
+                Some(config.provider.as_str().to_string()),
+                Some(config.model),
+                Some(config.max_cost_usd),
+            )
         })
-        .or_else(|| Some("gpt-6.2-sol".into()));
-    let max_cost_usd = config.as_ref().map(|value| value.max_cost_usd).or_else(|| {
-        std::env::var("YOUCASH_AI_MAX_COST_USD")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0)
-    });
-    let configured = config.is_some() || (env_key_configured && max_cost_usd.is_some());
-    Ok(Json(OpenAiStatus {
-        configured,
+        .unwrap_or((None, None, None));
+    Ok(Json(ProviderStatus {
+        configured: provider.is_some(),
+        agent_id,
+        provider,
         model,
         max_cost_usd,
     }))
 }
-async fn check_openai(
+async fn openai_status(State(s): State<AppState>) -> Result<Json<ProviderStatus>, ApiError> {
+    provider_status(
+        State(s),
+        axum::extract::Query(ProviderStatusQuery { agent_id: None }),
+    )
+    .await
+}
+async fn check_provider(
     State(s): State<AppState>,
-    Json(input): Json<OpenAiCheckRequest>,
-) -> Result<Json<OpenAiStatus>, ApiError> {
-    let key = input.api_key.trim();
-    if key.is_empty() || key.len() > 512 {
-        return Err(ApiError::bad("Paste a valid OpenAI API key"));
+    Json(input): Json<ProviderCheckRequest>,
+) -> Result<Json<ProviderStatus>, ApiError> {
+    let agent_id = input.agent_id.as_deref().unwrap_or("default");
+    if !valid_agent_id(agent_id) {
+        return Err(ApiError::bad(
+            "Agent must be moment-scout, hook-writer, or default",
+        ));
     }
+    let agent_id = agent_id.to_string();
+    let provider_id = input.provider.as_deref().unwrap_or("openai");
+    let provider_kind = provider::ProviderKind::parse(provider_id).ok_or_else(|| {
+        ApiError::bad("Provider must be openai, gemini, groq, openrouter, or ollama")
+    })?;
+    let key = if provider_kind == provider::ProviderKind::Ollama {
+        String::new()
+    } else {
+        let key = input.api_key.trim();
+        if key.is_empty() || key.len() > 512 || key.chars().any(char::is_control) {
+            return Err(ApiError::bad("Paste a valid provider API key"));
+        }
+        key.to_string()
+    };
     if !input.max_cost_usd.is_finite() || input.max_cost_usd <= 0.0 {
         return Err(ApiError::bad(
             "Set a positive maximum AI cost per analysis job",
         ));
     }
-    let model = input.model.unwrap_or_else(|| "gpt-6.2-sol".into());
-    if model.trim().is_empty() || model.len() > 100 {
+    let model = input
+        .model
+        .unwrap_or_else(|| provider_kind.default_model().to_string());
+    if model.trim().is_empty()
+        || model.len() > 128
+        || !model
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._:/-".contains(character))
+    {
         return Err(ApiError::bad("Enter a valid model name"));
     }
     let model = model.trim().to_owned();
-    let key_for_check = key.to_string();
+    let key_for_check = key.clone();
     let model_for_check = model.clone();
     tokio::task::spawn_blocking(move || {
-        provider::test_openai_connection(&key_for_check, &model_for_check)
+        provider::test_connection(provider_kind, &key_for_check, &model_for_check)
     })
     .await
     .map_err(|error| ApiError::internal(format!("Connection test worker stopped: {error}")))?
     .map_err(|error| ApiError::bad(error.to_string()))?;
     let mut config = s
-        .openai_config
+        .provider_configs
         .lock()
         .map_err(|_| ApiError::internal("Provider settings lock was poisoned"))?;
-    *config = Some(crate::ProviderConfig {
-        api_key: key.to_string(),
-        model: model.clone(),
-        max_cost_usd: input.max_cost_usd,
-    });
-    Ok(Json(OpenAiStatus {
+    config.insert(
+        agent_id.clone(),
+        crate::ProviderConfig {
+            provider: provider_id.to_string(),
+            api_key: key,
+            model: model.clone(),
+            max_cost_usd: input.max_cost_usd,
+        },
+    );
+    Ok(Json(ProviderStatus {
         configured: true,
+        agent_id,
+        provider: Some(provider_id.into()),
         model: Some(model),
         max_cost_usd: Some(input.max_cost_usd),
     }))
+}
+async fn check_openai(
+    State(s): State<AppState>,
+    Json(mut input): Json<ProviderCheckRequest>,
+) -> Result<Json<ProviderStatus>, ApiError> {
+    input.agent_id = Some("default".into());
+    input.provider = Some("openai".into());
+    check_provider(State(s), Json(input)).await
+}
+fn valid_agent_id(agent_id: &str) -> bool {
+    matches!(agent_id, "default" | "moment-scout" | "hook-writer")
 }
 
 #[derive(Deserialize)]
@@ -797,7 +876,7 @@ fn run_job(s: &AppState, job_id: &str) -> Result<WorkerOutcome, String> {
     match provider::discover_candidates(s, job_id, &source.1, &job_dir) {
         Ok(()) => Ok(WorkerOutcome::Complete),
         Err(provider::ProviderError::NotConfigured) => Ok(WorkerOutcome::AwaitingProvider(
-            "Transcript is ready. Configure OPENAI_API_KEY and retry to rank candidate moments."
+            "Transcript is ready. Configure a provider API key and a positive per-job spend ceiling, then retry."
                 .into(),
         )),
         Err(error) => Err(error.to_string()),

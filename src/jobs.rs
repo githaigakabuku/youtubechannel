@@ -272,6 +272,36 @@ pub(crate) struct ApprovalResult {
     project_id: String,
     approval_status: String,
     approval_note: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    export_path: Option<String>,
+}
+fn export_directory(s: &AppState) -> PathBuf {
+    if let Ok(dir) = std::env::var("YOUCASH_EXPORT_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .unwrap_or_else(|| s.workspace("exports"))
+}
+fn export_approved_render(
+    s: &AppState,
+    project: &Project,
+    render: &FsPath,
+    stamp: &str,
+) -> Result<PathBuf, ApiError> {
+    let dir = export_directory(s);
+    fs::create_dir_all(&dir)?;
+    let file = dir.join(format!(
+        "{}-{}-{}.mp4",
+        render::safe_stem(&project.title),
+        project.id.chars().take(8).collect::<String>(),
+        stamp
+    ));
+    fs::copy(render, &file)?;
+    Ok(file)
 }
 pub(crate) async fn approval(
     State(s): State<AppState>,
@@ -284,6 +314,7 @@ pub(crate) async fn approval(
     let p = load_project(&s, &id)?;
     let path = p
         .render_path
+        .clone()
         .ok_or_else(|| ApiError::bad("Render the project before recording a decision"))?;
     let canonical = FsPath::new(&path).canonicalize()?;
     if !canonical.starts_with(s.workspace("renders").canonicalize()?) {
@@ -304,11 +335,18 @@ pub(crate) async fn approval(
             ensure_asset_right(&s, &id, music)?;
         }
     }
-    s.db()?.execute("UPDATE projects SET approval_status=?1,approval_note=?2,status=?3,updated_at=?4 WHERE id=?5",params![input.decision,input.note,if input.decision=="approved"{"approved"}else{"rejected"},now(),id])?;
+    let stamp = now();
+    let export_path = if input.decision == "approved" {
+        Some(export_approved_render(&s, &p, &canonical, &stamp)?)
+    } else {
+        None
+    };
+    s.db()?.execute("UPDATE projects SET approval_status=?1,approval_note=?2,status=?3,updated_at=?4 WHERE id=?5",params![input.decision,input.note,if input.decision=="approved"{"approved"}else{"rejected"},stamp,id])?;
     s.db()?.execute("UPDATE jobs SET approval_status=?1,approval_note=?2 WHERE project_id=?3 AND output_path=?4",params![input.decision,input.note,id,path])?;
     Ok(Json(ApprovalResult {
         project_id: id,
         approval_status: input.decision,
         approval_note: input.note,
+        export_path: export_path.map(|path| path.to_string_lossy().to_string()),
     }))
 }

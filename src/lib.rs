@@ -8,6 +8,7 @@ use axum::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex},
@@ -40,10 +41,11 @@ pub struct AppState {
     pub(crate) db: Arc<Mutex<Connection>>,
     pub(crate) root: Arc<PathBuf>,
     pub(crate) analysis_slots: Arc<tokio::sync::Semaphore>,
-    pub(crate) openai_config: Arc<Mutex<Option<ProviderConfig>>>,
+    pub(crate) provider_configs: Arc<Mutex<HashMap<String, ProviderConfig>>>,
 }
 
 pub(crate) struct ProviderConfig {
+    pub(crate) provider: String,
     pub(crate) api_key: String,
     pub(crate) model: String,
     pub(crate) max_cost_usd: f64,
@@ -59,6 +61,12 @@ impl AppState {
         let db = Connection::open(db_path)?;
         db.execute_batch(include_str!("../migrations/0001_initial.sql"))?;
         db.execute_batch(include_str!("../migrations/0002_long_source.sql"))?;
+        ensure_column(
+            &db,
+            "jobs",
+            "render_config_json",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )?;
         ensure_column(&db, "jobs", "exit_status", "INTEGER")?;
         ensure_column(&db, "jobs", "approval_status", "TEXT")?;
         ensure_column(&db, "jobs", "approval_note", "TEXT")?;
@@ -76,7 +84,7 @@ impl AppState {
             db: Arc::new(Mutex::new(db)),
             root: Arc::new(root),
             analysis_slots: Arc::new(tokio::sync::Semaphore::new(1)),
-            openai_config: Arc::new(Mutex::new(None)),
+            provider_configs: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 

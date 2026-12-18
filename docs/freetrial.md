@@ -26,9 +26,11 @@ This does **not** promise one million free input tokens plus one million free ou
 
 ## Current YouCash compatibility
 
-The current provider settings panel and analysis adapter call the OpenAI Responses API and accept an OpenAI API key/model. A Gemini, Groq, or OpenRouter key cannot be entered there and expected to work. Supporting a free-tier provider requires an explicit provider adapter, its endpoint/authentication and response parsing, provider-specific model selection, live connection checks, and quota/error handling. Do not label the current OpenAI panel as a generic or free-model integration.
+The Short Builder supports Gemini, Groq, OpenRouter, and OpenAI text adapters plus a keyless local Ollama adapter at `http://127.0.0.1:11434/api/chat` (override with `YOUCASH_OLLAMA_URL`). For local-only analysis, run a small instruction model such as `qwen2.5:3b` with Ollama; requests keep no API key, use a 4096-token context, zero the app-side spend estimate, and ask Ollama to unload after two minutes idle. It has separate runtime-loaded role instructions in `agents/shorts/`: Moment Scout selects transcript moments and Hook Writer drafts a separate hook. Each role can be configured with its own provider, key, and model, or Hook Writer can reuse Moment Scout's configuration. The role files define prompts; output formats and candidate validation remain constrained in the Rust code.
 
-For a no-cost first experiment today, use the provider's own playground with a short, non-sensitive transcript. For an in-app trial, implement and test a separate provider adapter before asking the user to paste another provider's key into YouCash.
+The service sends transcript text to the configured model. It does not send source video, frames, or secret keys to another agent. Provider calls are sequential and use the selected role's API adapter. The app keeps entered keys in process memory until restart. Environment variables remain supported. The estimate ceiling is app-side logic, not an external provider hard cap; verify actual provider billing and model access.
+
+This is a minimal orchestration pipeline, not a general agent runtime: roles, schemas, permitted inputs, and handoffs are explicit in code. For a no-cost first experiment, choose a currently free model in the provider's dashboard and use a short, non-sensitive transcript. Gemini unpaid-service privacy terms still apply.
 
 ## Official sources
 
