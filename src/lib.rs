@@ -18,6 +18,7 @@ mod analysis;
 mod assets;
 mod jobs;
 mod projects;
+mod publishing;
 mod render;
 mod timeline;
 pub(crate) use assets::{
@@ -62,6 +63,13 @@ impl AppState {
         ensure_column(&db, "jobs", "exit_status", "INTEGER")?;
         ensure_column(&db, "jobs", "approval_status", "TEXT")?;
         ensure_column(&db, "jobs", "approval_note", "TEXT")?;
+        ensure_column(
+            &db,
+            "analysis_jobs",
+            "ranking_mode",
+            "TEXT NOT NULL DEFAULT 'local'",
+        )?;
+        db.execute_batch(include_str!("../migrations/0003_publish_queue.sql"))?;
         let recovery_time = now();
         db.execute(
             "UPDATE analysis_jobs SET state='queued',updated_at=?1 WHERE state='running'",
@@ -130,6 +138,7 @@ pub fn app(state: AppState) -> Router {
         .route("/api/projects/{id}/assets/scan", post(scan_assets))
         .route("/api/projects/{id}/assets/upload", post(upload_asset))
         .merge(analysis::router())
+        .merge(publishing::router())
         .route(
             "/api/projects/{id}/style-reference",
             get(get_style_reference).post(upload_style_reference),
@@ -309,11 +318,15 @@ pub(crate) fn now() -> String {
         .to_string()
 }
 pub(crate) fn current_date() -> String {
-    let days = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / 86_400;
+    date_for_epoch(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+}
+pub(crate) fn date_for_epoch(seconds: u64) -> String {
+    let days = seconds / 86_400;
     let z = days as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -335,14 +348,28 @@ pub(crate) fn check_rights(
     expiry: Option<&str>,
     commercial: bool,
 ) -> Result<(), ApiError> {
+    check_rights_for_platform(status, platforms, expiry, commercial, "youtube")
+}
+pub(crate) fn check_rights_for_platform(
+    status: &str,
+    platforms: &str,
+    expiry: Option<&str>,
+    commercial: bool,
+    platform: &str,
+) -> Result<(), ApiError> {
     if status != "approved" {
         return Err(ApiError::bad(format!(
             "Asset rights are not approved: {status}"
         )));
     }
     let allowed: Vec<String> = serde_json::from_str(platforms).unwrap_or_default();
-    if !allowed.iter().any(|p| p == "youtube") {
-        return Err(ApiError::bad("Asset is not cleared for YouTube"));
+    if !allowed.iter().any(|p| p == platform) {
+        let label = if platform == "youtube" {
+            "YouTube"
+        } else {
+            platform
+        };
+        return Err(ApiError::bad(format!("Asset is not cleared for {label}")));
     }
     if !commercial {
         return Err(ApiError::bad(

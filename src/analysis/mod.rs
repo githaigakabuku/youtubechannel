@@ -1,3 +1,4 @@
+mod local;
 mod provider;
 mod transcribe;
 
@@ -280,6 +281,7 @@ struct AnalysisJob {
     source_id: String,
     state: String,
     stage: String,
+    mode: String,
     progress: f64,
     error: Option<String>,
     created_at: String,
@@ -378,7 +380,7 @@ async fn register_source(
 }
 
 fn source_by_id(db: &rusqlite::Connection, id: &str) -> Result<Source, ApiError> {
-    db.query_row("SELECT s.id,s.project_id,s.asset_id,s.file_name,s.duration_ms,s.width,s.height,s.file_size,s.created_at,(SELECT id FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC LIMIT 1),(SELECT state FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC LIMIT 1),(SELECT error FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC LIMIT 1) FROM sources s WHERE s.id=?1",[id],|r|Ok(Source{id:r.get(0)?,project_id:r.get(1)?,asset_id:r.get(2)?,file_name:r.get(3)?,duration_ms:r.get(4)?,width:r.get(5)?,height:r.get(6)?,file_size:r.get::<_,i64>(7)?.max(0) as u64,created_at:r.get(8)?,analysis_job_id:r.get(9)?,analysis_state:r.get(10)?,analysis_error:r.get(11)?})).optional()?.ok_or_else(||ApiError::not_found("Source not found"))
+    db.query_row("SELECT s.id,s.project_id,s.asset_id,s.file_name,s.duration_ms,s.width,s.height,s.file_size,s.created_at,(SELECT id FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC,rowid DESC LIMIT 1),(SELECT state FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC,rowid DESC LIMIT 1),(SELECT error FROM analysis_jobs j WHERE j.source_id=s.id ORDER BY created_at DESC,rowid DESC LIMIT 1) FROM sources s WHERE s.id=?1",[id],|r|Ok(Source{id:r.get(0)?,project_id:r.get(1)?,asset_id:r.get(2)?,file_name:r.get(3)?,duration_ms:r.get(4)?,width:r.get(5)?,height:r.get(6)?,file_size:r.get::<_,i64>(7)?.max(0) as u64,created_at:r.get(8)?,analysis_job_id:r.get(9)?,analysis_state:r.get(10)?,analysis_error:r.get(11)?})).optional()?.ok_or_else(||ApiError::not_found("Source not found"))
 }
 async fn list_sources(
     State(s): State<AppState>,
@@ -400,46 +402,72 @@ async fn list_sources(
     ))
 }
 
+#[derive(Deserialize)]
+struct AnalyzeRequest {
+    mode: Option<String>,
+}
+
 async fn analyze_source(
     State(s): State<AppState>,
     Path(source_id): Path<String>,
+    input: Option<Json<AnalyzeRequest>>,
 ) -> Result<(StatusCode, Json<AnalysisJob>), ApiError> {
-    let (project_id, source_exists): (String, bool) = s
-        .db()?
-        .query_row(
-            "SELECT project_id,1 FROM sources WHERE id=?1",
-            [&source_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| ApiError::not_found("Source not found"))?;
-    let _ = source_exists;
-    let active: i64 = s.db()?.query_row(
-        "SELECT COUNT(*) FROM analysis_jobs WHERE project_id=?1 AND state IN ('queued','running')",
-        [&project_id],
-        |r| r.get(0),
-    )?;
-    if active > 0 {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "This project already has an active analysis job",
-        ));
+    // The free local mode is the default even when a paid provider is configured.
+    let mode = input
+        .and_then(|Json(request)| request.mode)
+        .unwrap_or_else(|| "local".into());
+    if !matches!(mode.as_str(), "local" | "openai") {
+        return Err(ApiError::bad("Analysis mode must be local or openai"));
     }
-    let old:Option<(String,String)>=s.db()?.query_row("SELECT id,state FROM analysis_jobs WHERE source_id=?1 ORDER BY created_at DESC LIMIT 1",[&source_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-    let job_id = match old {
-        Some((id, state)) if state == "awaiting_provider" || state == "failed" => {
-            s.db()?.execute(
-                "UPDATE analysis_jobs SET state='queued',error=NULL,updated_at=?1 WHERE id=?2",
-                params![crate::now(), id],
-            )?;
-            id
+    let job_id = {
+        let mut db = s.db()?;
+        let tx = db.transaction()?;
+        let project_id: String = tx
+            .query_row(
+                "SELECT project_id FROM sources WHERE id=?1",
+                [&source_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| ApiError::not_found("Source not found"))?;
+        let active: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM analysis_jobs WHERE project_id=?1 AND state IN ('queued','running')",
+            [&project_id],
+            |r| r.get(0),
+        )?;
+        if active > 0 {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "This project already has an active analysis job",
+            ));
         }
-        _ => {
-            let id = Uuid::new_v4().to_string();
-            let now = crate::now();
-            s.db()?.execute("INSERT INTO analysis_jobs (id,project_id,source_id,state,stage,progress,created_at,updated_at) VALUES (?1,?2,?3,'queued','queued',0,?4,?4)",params![id,project_id,source_id,now])?;
-            id
-        }
+        let old: Option<(String, String, String)> = tx.query_row(
+            "SELECT id,state,ranking_mode FROM analysis_jobs WHERE source_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            [&source_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        let job_id = match old {
+            Some((id, state, old_mode))
+                if (state == "awaiting_provider" || state == "failed") && old_mode == mode =>
+            {
+                tx.execute(
+                    "UPDATE analysis_jobs SET state='queued',error=NULL,updated_at=?1 WHERE id=?2",
+                    params![crate::now(), id],
+                )?;
+                id
+            }
+            _ => {
+                let id = Uuid::new_v4().to_string();
+                let now = crate::now();
+                tx.execute(
+                    "INSERT INTO analysis_jobs (id,project_id,source_id,state,stage,progress,created_at,updated_at,ranking_mode) VALUES (?1,?2,?3,'queued','queued',0,?4,?4,?5)",
+                    params![id, project_id, source_id, now, mode],
+                )?;
+                id
+            }
+        };
+        tx.commit()?;
+        job_id
     };
     let job = analysis_job(&s, &job_id)?;
     schedule(s.clone(), job_id);
@@ -447,8 +475,23 @@ async fn analyze_source(
 }
 
 fn analysis_job(s: &AppState, id: &str) -> Result<AnalysisJob, ApiError> {
-    s.db()?.query_row("SELECT id,source_id,state,stage,progress,error,created_at,updated_at FROM analysis_jobs WHERE id=?1",[id],|r|Ok(AnalysisJob{id:r.get(0)?,source_id:r.get(1)?,state:r.get(2)?,stage:r.get(3)?,progress:r.get(4)?,error:r.get(5)?,created_at:r.get(6)?,updated_at:r.get(7)?})).optional()?.ok_or_else(||ApiError::not_found("Analysis job not found"))
+    s.db()?.query_row(
+        "SELECT id,source_id,state,stage,ranking_mode,progress,error,created_at,updated_at FROM analysis_jobs WHERE id=?1",
+        [id],
+        |r| Ok(AnalysisJob {
+            id: r.get(0)?,
+            source_id: r.get(1)?,
+            state: r.get(2)?,
+            stage: r.get(3)?,
+            mode: r.get(4)?,
+            progress: r.get(5)?,
+            error: r.get(6)?,
+            created_at: r.get(7)?,
+            updated_at: r.get(8)?,
+        }),
+    ).optional()?.ok_or_else(|| ApiError::not_found("Analysis job not found"))
 }
+
 async fn get_analysis_job(
     State(s): State<AppState>,
     Path(id): Path<String>,
@@ -461,7 +504,7 @@ async fn list_candidates(
     Path(source_id): Path<String>,
 ) -> Result<Json<Vec<Candidate>>, ApiError> {
     let db = s.db()?;
-    let mut q=db.prepare("SELECT id,source_id,start_ms,end_ms,score,why_watch,hook,context_needed,status,provider,created_at FROM candidates WHERE source_id=?1 ORDER BY score DESC,start_ms")?;
+    let mut q=db.prepare("SELECT id,source_id,start_ms,end_ms,score,why_watch,hook,context_needed,status,provider,created_at FROM candidates WHERE source_id=?1 AND analysis_job_id=(SELECT id FROM analysis_jobs WHERE source_id=?1 AND state='completed' ORDER BY created_at DESC,rowid DESC LIMIT 1) ORDER BY score DESC,start_ms")?;
     let rows = q
         .query_map([source_id], |r| {
             Ok(Candidate {
@@ -541,15 +584,17 @@ async fn use_candidate(
     }
     let clip_start = start_ms as f64 / 1000.0;
     let clip_end = clip_start + duration as f64;
+    let clip_end_ms = start_ms + duration as i64 * 1000;
     let raw_captions: Vec<(i64, i64, String, Option<String>)> = {
         let db = s.db()?;
-        let mut query=db.prepare("SELECT start_ms,end_ms,text,words_json FROM transcript_segments WHERE source_id=?1 AND end_ms>?2 AND start_ms<?3 ORDER BY start_ms")?;
-        let rows = query.query_map(params![source_id, start_ms, end_ms], |r| {
+        let mut query = db.prepare(
+            "SELECT start_ms,end_ms,text,words_json FROM transcript_segments WHERE source_id=?1 AND end_ms>?2 AND start_ms<?3 ORDER BY start_ms",
+        )?;
+        let rows = query.query_map(params![source_id, start_ms, clip_end_ms], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    let mut captions = Vec::new();
     let mut word_cues: Vec<(i64, i64, String)> = Vec::new();
     for (caption_start, caption_end, text, words_json) in raw_captions {
         let words = words_json
@@ -558,41 +603,20 @@ async fn use_candidate(
             .unwrap_or_default();
         if words.is_empty() {
             let words: Vec<&str> = text.split_whitespace().collect();
-            let groups = words.chunks(4).collect::<Vec<_>>();
-            for (index, group) in groups.iter().enumerate() {
+            let count = words.len() as i64;
+            for (index, word) in words.iter().enumerate() {
                 let span = caption_end - caption_start;
-                let a = caption_start + span * index as i64 / groups.len() as i64;
-                let b = caption_start + span * (index + 1) as i64 / groups.len() as i64;
-                word_cues.push((a, b, group.join(" ")));
+                let a = caption_start + span * index as i64 / count;
+                let b = caption_start + span * (index as i64 + 1) / count;
+                word_cues.push((a, b, (*word).to_owned()));
             }
         } else {
-            word_cues.extend(
-                words
-                    .into_iter()
-                    .filter(|word| !word.word.trim().is_empty())
-                    .map(|word| (word.start_ms, word.end_ms, word.word)),
-            );
+            word_cues.extend(words.into_iter().map(|word| {
+                (word.start_ms, word.end_ms, word.word)
+            }));
         }
     }
-    word_cues.sort_by_key(|word| word.0);
-    for group in word_cues.chunks(4) {
-        let Some(first) = group.first() else { continue };
-        let Some(last) = group.last() else { continue };
-        let from = ((first.0.max(start_ms) as f64 / 1000.0) - clip_start).max(0.0);
-        let to = ((last.1.min(start_ms + duration as i64 * 1000) as f64 / 1000.0) - clip_start)
-            .min(clip_end - clip_start);
-        if to > from {
-            captions.push(Caption {
-                text: group
-                    .iter()
-                    .map(|word| word.2.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                start: from,
-                end: to,
-            });
-        }
-    }
+    let captions = caption_cues(word_cues, start_ms, clip_end_ms);
     let mut project = crate::load_project(&s, &project_id)?;
     project.target_duration = duration;
     let timeline = Timeline {
@@ -627,6 +651,77 @@ async fn use_candidate(
     db.execute("UPDATE candidates SET status=CASE WHEN id=?1 THEN 'selected' WHEN analysis_job_id=(SELECT analysis_job_id FROM candidates WHERE id=?1) AND status='selected' THEN 'proposed' ELSE status END WHERE source_id=?2",params![candidate_id,source_id])?;
     Ok(Json(timeline))
 }
+// Keep only words belonging to the chosen cut; overlay at most four words at a
+// time and start a new caption after a pause. Timing without word-level data is
+// an approximation that remains editable in the existing timeline.
+fn caption_cues(
+    mut words: Vec<(i64, i64, String)>,
+    start_ms: i64,
+    end_ms: i64,
+) -> Vec<Caption> {
+    words.retain(|(start, end, text)| {
+        let midpoint = *start + (*end - *start) / 2;
+        *end > *start
+            && midpoint >= start_ms
+            && midpoint < end_ms
+            && !text.trim().is_empty()
+    });
+    words.sort_by_key(|word| (word.0, word.1));
+    words.dedup();
+    let mut captions: Vec<Caption> = Vec::new();
+    let mut index = 0;
+    let mut last_end = start_ms;
+    while index < words.len() {
+        let start = words[index].0.max(start_ms).max(last_end);
+        let mut end = words[index].1.min(end_ms);
+        let mut text: String = words[index].2.chars().take(180).collect();
+        let mut next = index + 1;
+        while next < words.len() && next < index + 4 {
+            let (word_start, word_end, word_text) = &words[next];
+            if *word_start > end + 1200
+                || text.chars().count() + 1 + word_text.chars().count() > 180
+            {
+                break;
+            }
+            text.push(' ');
+            text.push_str(word_text.trim());
+            end = end.max((*word_end).min(end_ms));
+            next += 1;
+        }
+        if end > start {
+            captions.push(Caption {
+                text: text.trim().to_owned(),
+                start: (start - start_ms) as f64 / 1000.0,
+                end: (end - start_ms) as f64 / 1000.0,
+            });
+            last_end = end;
+        }
+        index = next;
+    }
+    captions
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::*;
+
+    #[test]
+    fn captions_stay_inside_the_cut_and_split_on_pauses() {
+        let words = vec![
+            (0, 600, "before".to_string()),
+            (1100, 1400, "first".to_string()),
+            (1400, 2000, "answer".to_string()),
+            (4500, 5100, "later".to_string()),
+            (6000, 7000, "after".to_string()),
+        ];
+        let captions = caption_cues(words, 1000, 5500);
+        assert_eq!(captions.len(), 2);
+        assert_eq!(captions[0].text, "first answer");
+        assert_eq!(captions[1].text, "later");
+        assert!(captions.iter().all(|cue| cue.start >= 0.0 && cue.end <= 4.5));
+    }
+}
+
 #[derive(Deserialize)]
 struct TranscriptPage {
     offset: Option<u32>,
@@ -727,20 +822,9 @@ fn parse_range(range: Option<&str>, size: u64) -> Result<(u64, u64, StatusCode),
     Ok((start, end, StatusCode::PARTIAL_CONTENT))
 }
 fn source_path_allowed(s: &AppState, path: &FsPath) -> Result<bool, ApiError> {
-    let inbox = s.workspace("inbox").canonicalize()?;
-    if path.starts_with(inbox) {
-        return Ok(true);
-    }
-    if let Some(configured) = std::env::var_os("YOUCASH_SOURCE_DIRS") {
-        for root in std::env::split_paths(&configured) {
-            if let Ok(root) = root.canonicalize() {
-                if path.starts_with(root) {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-    Ok(false)
+    Ok(crate::trusted_local_roots(s)
+        .iter()
+        .any(|root| path.starts_with(root)))
 }
 
 pub fn resume_queued(s: AppState) {
@@ -771,7 +855,11 @@ enum WorkerOutcome {
     AwaitingProvider(String),
 }
 fn run_job(s: &AppState, job_id: &str) -> Result<WorkerOutcome, String> {
-    let source:(String,String,i64,i64)=s.db().map_err(|e|e.to_string())?.query_row("SELECT path,id,duration_ms,file_size FROM sources WHERE id=(SELECT source_id FROM analysis_jobs WHERE id=?1)",[job_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e|e.to_string())?;
+    let source: (String, String, i64, i64, String) = s.db().map_err(|e| e.to_string())?.query_row(
+        "SELECT so.path,so.id,so.duration_ms,so.file_size,j.ranking_mode FROM sources so JOIN analysis_jobs j ON j.source_id=so.id WHERE j.id=?1",
+        [job_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).map_err(|e| e.to_string())?;
     let path = FsPath::new(&source.0)
         .canonicalize()
         .map_err(|e| e.to_string())?;
@@ -794,10 +882,17 @@ fn run_job(s: &AppState, job_id: &str) -> Result<WorkerOutcome, String> {
     transcribe::transcribe_source(s, job_id, &source.1, &path, source.2, &job_dir)
         .map_err(|e| e.to_string())?;
     update_stage(s, job_id, "candidate_discovery", 0.9).map_err(|e| e.to_string())?;
+    if source.4 == "local" {
+        local::discover_candidates(s, job_id, &source.1)?;
+        return Ok(WorkerOutcome::Complete);
+    }
+    if source.4 != "openai" {
+        return Err("Unsupported analysis mode".into());
+    }
     match provider::discover_candidates(s, job_id, &source.1, &job_dir) {
         Ok(()) => Ok(WorkerOutcome::Complete),
         Err(provider::ProviderError::NotConfigured) => Ok(WorkerOutcome::AwaitingProvider(
-            "Transcript is ready. Configure OPENAI_API_KEY and retry to rank candidate moments."
+            "Transcript is ready. Select free local mode, or configure OpenAI and explicitly retry paid ranking."
                 .into(),
         )),
         Err(error) => Err(error.to_string()),
