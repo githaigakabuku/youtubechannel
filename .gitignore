@@ -5,6 +5,7 @@
 /workspace/projects/*
 /workspace/renders/*
 /workspace/temp/*
+/workspace/jobs/
 !/workspace/inbox/.gitkeep
 !/workspace/projects/.gitkeep
 !/workspace/renders/.gitkeep

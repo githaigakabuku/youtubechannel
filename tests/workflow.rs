@@ -312,7 +312,7 @@ async fn long_source_registers_previews_and_transcribes_resumably() {
     let fake_whisper = root.join("fake-whisper");
     fs::write(
         &fake_whisper,
-        "#!/bin/sh\ninput=\"$1\"\nout=\"${input%.wav}.json\"\nprintf '%s' '{\"segments\":[{\"start\":2.0,\"end\":8.0,\"text\":\"Hello from the long source.\",\"words\":[]}]}' > \"$out\"\n",
+        "#!/bin/sh\ninput=\"$1\"\nout=\"${input%.wav}.json\"\nprintf '%s' '{\"segments\":[{\"start\":0.0,\"end\":6.0,\"text\":\"Why does a traffic jam form even when there is no accident? Imagine three cars on the same road.\",\"words\":[]},{\"start\":6.0,\"end\":13.0,\"text\":\"When one slows down the next driver reacts, and that small change travels backward through the line.\",\"words\":[]},{\"start\":13.0,\"end\":20.0,\"text\":\"A wider following distance can smooth the flow. This is the practical explanation for a traffic wave.\",\"words\":[]}]}' > \"$out\"\n",
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -403,8 +403,8 @@ async fn long_source_registers_previews_and_transcribes_resumably() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert_eq!(
-        finished["state"], "awaiting_provider",
-        "transcription should finish without an API key"
+        finished["state"], "completed",
+        "local ranking and transcription should finish without an API key: {finished}"
     );
     let (status, transcript) = call(
         &application,
@@ -414,8 +414,60 @@ async fn long_source_registers_previews_and_transcribes_resumably() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(transcript[0]["start_ms"], 2000);
-    assert_eq!(transcript[0]["text"], "Hello from the long source.");
+    assert_eq!(transcript[0]["start_ms"], 0);
+    assert!(transcript[0]["text"].as_str().unwrap().starts_with("Why does"));
+    assert_eq!(finished["mode"], "local");
+
+    let (status, candidates) = call(
+        &application,
+        "GET",
+        &format!("/api/sources/{source_id}/candidates"),
+        None,
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    let matches = candidates.as_array().unwrap();
+    assert_eq!(matches.len(), 1, "one 20-second source yields one clip");
+    let candidate = &matches[0];
+    assert_eq!(candidate["provider"], "local:transcript-v1");
+    assert_eq!(candidate["start_ms"], 0);
+    assert_eq!(candidate["end_ms"], 20_000);
+    let candidate_id = candidate["id"].as_str().unwrap();
+    let (status, timeline) = call(
+        &application,
+        "POST",
+        &format!("/api/candidates/{candidate_id}/use"),
+        Some(json!({})),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{timeline}");
+    assert_eq!(timeline["output"]["duration_seconds"], 20);
+    assert!(!timeline["captions"].as_array().unwrap().is_empty());
+
+    // Repeat with the original paid option explicitly selected and no API key.
+    // The cached transcript should still be available without the Whisper executable.
+    std::env::set_var("YOUCASH_WHISPER_BIN", root.join("not-installed-whisper"));
+    let (status, paid) = call(
+        &application,
+        "POST",
+        &format!("/api/sources/{source_id}/analyze"),
+        Some(json!({"mode":"openai"})),
+    ).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let paid_id = paid["id"].as_str().unwrap();
+    for _ in 0..100 {
+        let (_, current) = call(
+            &application,
+            "GET",
+            &format!("/api/analysis-jobs/{paid_id}"),
+            None,
+        ).await;
+        if !matches!(current["state"].as_str(), Some("queued" | "running")) {
+            assert_eq!(current["mode"], "openai");
+            assert_eq!(current["state"], "awaiting_provider");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("explicit paid analysis did not reach an awaiting-provider state");
 }
 
 #[tokio::test]

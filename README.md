@@ -1,6 +1,6 @@
 # YouCash Studio
 
-YouCash is a local-first workspace for turning original or rights-cleared footage into vertical Shorts. The first MVP includes project persistence, a local media inbox, a per-asset rights ledger, a structured timeline editor, FFmpeg rendering, browser preview, and human approval.
+YouCash is a local-first workspace for turning original or rights-cleared footage into vertical Shorts. The first MVP includes project persistence, a local media inbox, a per-asset rights ledger, a structured timeline editor, FFmpeg rendering, browser preview, human approval, offline transcript-based clip ranking, and a local publishing handoff queue.
 
 ## Requirements
 
@@ -16,7 +16,7 @@ cargo run
 
 Open <http://127.0.0.1:3000>. The server binds to loopback only. Set `YOUCASH_PORT` to choose a different local port. The SQLite database and working files are created under `workspace/`.
 
-Put authorised audio or video in `workspace/inbox/`. The app scans only that directory and streams previews from it. To register source files from another local folder, set `YOUCASH_SOURCE_DIRS` to one or more allowed directories (use the platform's path-list separator). It does not download media or publish to YouTube.
+Put authorised audio or video in `workspace/inbox/`. The app scans only that directory and streams previews from it. To register source files from another local folder, set `YOUCASH_SOURCE_DIRS` to one or more allowed directories (use the platform's path-list separator). It does not download third-party media or automatically upload to YouTube or Instagram.
 
 ## Make a Short
 
@@ -32,7 +32,9 @@ The Short Builder has a long-source panel with a folder browser. Choose a video 
 
 Transcription uses the local Whisper CLI and cached model. The default is `base`; set `YOUCASH_WHISPER_MODEL` to another cached model name if desired. Set `YOUCASH_WHISPER_BIN` if the CLI is not named `whisper`, and `WHISPER_MODEL_DIR` if models are not in `~/.cache/whisper`. Audio is processed in ten-minute chunks with two seconds of overlap, and progress/transcript are retained in the local database. The machine needs FFmpeg, FFprobe, the Whisper CLI and the selected model already installed; offline analysis does not download a model.
 
-Candidate ranking is optional and sends transcript text only to the OpenAI Responses API. In the Short Builder, paste your key under **OpenAI moment suggestions**, set the per-job spend limit, and select **Check connection & save**. This sends a small test request to OpenAI and may incur a small charge. After a successful check, the key is held in server memory until YouCash exits; it is not saved to the browser or workspace. Restarting YouCash clears it.
+**Local moment ranking is the default.** Once transcription is cached, YouCash ranks transcript boundaries, speech continuity, coverage, duration and question-led openings without an API key or sending text off the device. It returns up to ten non-overlapping 20–90-second candidate moments. Short or sparse transcripts can correctly return no candidates. The scores are editorial heuristics, not predicted views, retention, or virality. Verify the hook, context, visuals and transcript before rendering.
+
+The existing OpenAI ranking remains optional and is used only when you deliberately select **OpenAI · paid API** for a job. It sends transcript text only to the OpenAI Responses API. In the Short Builder, paste your key under **OpenAI moment suggestions**, set the per-job spend limit, and select **Check connection & save**. This sends a small test request to OpenAI and may incur a small charge. After a successful check, the key is held in server memory until YouCash exits; it is not saved to the browser or workspace. Restarting YouCash clears it.
 
 Alternatively, configure the key and a positive per-job spend ceiling in the server environment before starting YouCash:
 
@@ -46,13 +48,24 @@ export OPENAI_MODEL='gpt-6.2-sol'
 cargo run
 ```
 
-Without a key or spend ceiling, transcription is preserved and the job waits for provider configuration. After setting up the provider, choose **Analyze / resume** to rank the saved transcript. Candidate suggestions are drafts. Selecting one creates editable source timing, caption cues, and a POV hook in the existing editor; it does not clear the asset rights gate or replace human review. A source registered for analysis is not automatically rights-cleared.
+Selecting local ranking does not need a key or budget, even when OpenAI is configured. If you explicitly select paid ranking without a key or spend ceiling, transcription is preserved and the job waits for provider configuration. Choose local mode to continue for free, or configure the provider and explicitly retry paid ranking. Cached transcripts are reused without needing to rerun Whisper. Candidate suggestions are drafts. Selecting one creates editable source timing, caption cues, and a POV hook in the existing editor; it does not clear the asset rights gate or replace human review. A source registered for analysis is not automatically rights-cleared.
 
-The first implementation returns up to ten transcript-based candidate moments. It does not yet analyze visual scenes, automatically identify caption styling from the source, or guarantee that a three-hour job finishes within a particular time. Measure those on representative footage before relying on the full milestone.
+Moment discovery returns up to ten transcript-based candidates. It does not visually rank scenes, automatically identify caption styling from the source, or guarantee that a three-hour job finishes within a particular time. Measure those on representative footage before relying on the full milestone.
 
 Final rendering and approval require an approved rights record, YouTube permission, commercial-use permission, and an unexpired date. Licensed, written-permission, public-domain, or review-commentary records need evidence. A short clip is not automatically cleared; review-commentary still requires human assessment.
 
 Each render gets a unique file and job record. Changing the timeline clears its current approval without overwriting the previous rendered file. Changing the rights record for an asset used by a project also clears its approval.
+
+## Plan and export a release
+
+1. Review the rendered MP4 and approve the exact output.
+2. Open **Review & export** and fill in the publishing plan: platform, title, description (including required credit), and a future planned date/time in your browser's timezone.
+3. Save the plan. The date is stored as a UTC timestamp. Download the approved MP4 from the entry and use the platform's own upload/schedule controls. Instagram handoffs require both the existing YouTube production clearance and Instagram permission for all used assets. Review all applicable licensing and attribution obligations.
+4. Record the genuine video URL after publishing externally. This records your report, not a verified platform upload.
+
+Publishing plans are attached to the specific approved render job and file, with rights checked at the planned date and again on download or recording publication. Edits, rerenders and rights revocations block stale plans; create a new plan after a new approval. The app stores publishing metadata locally. **It does not have platform credentials, background publishing, or automatic uploading.** Direct YouTube/Instagram integration requires separate account authorization and a secure platform adapter.
+
+This increment preserves the existing 20–180 second vertical editing workflow, FFmpeg renderer, local database and asset approval process. Horizontal documentary exports, narrated multi-track productions and live scheduled upload are later additive milestones, not existing features.
 
 ## Checks
 
@@ -63,6 +76,6 @@ cargo clippy --all-targets --all-features -- -D warnings
 node --check web/app.js
 ```
 
-The integration test creates synthetic footage, exercises the rights gate and persistence, runs FFmpeg, and checks the output dimensions, duration, preview, and approval flow.
+The integration tests exercise synthetic footage, cached transcription and local ranking, rights gates, release-plan persistence and invalidation, FFmpeg output dimensions, preview, and approval. The CI workflow uses a standard Linux runner and does not need any paid API credentials.
 
 `workspace/`, build output, media, local databases, credentials, and secrets are excluded from Git. Do not expose the server beyond localhost without adding authentication, CSRF protection, and hardened file access controls.

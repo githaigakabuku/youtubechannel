@@ -38,6 +38,17 @@ pub(super) fn transcribe_source(
     if duration_ms <= 0 {
         return Err("Source has no valid duration".into());
     }
+    let chunks = ((duration_ms + CHUNK_MS - 1) / CHUNK_MS) as u32;
+    // Cached transcripts are enough for re-ranking, even if Whisper is no
+    // longer installed. Only incomplete chunks need the model or CLI.
+    let cached: u32 = s.db().map_err(|e| e.to_string())?.query_row(
+        "SELECT COUNT(*) FROM transcription_chunks WHERE source_id=?1 AND chunk_index>=0 AND chunk_index<?2",
+        params![source_id, chunks],
+        |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    if cached == chunks {
+        return Ok(());
+    }
     let model = std::env::var("YOUCASH_WHISPER_MODEL").unwrap_or_else(|_| "base".into());
     let whisper_bin = std::env::var("YOUCASH_WHISPER_BIN").unwrap_or_else(|_| "whisper".into());
     let model_dir = std::env::var_os("WHISPER_MODEL_DIR")
@@ -50,7 +61,6 @@ pub(super) fn transcribe_source(
     if !model_dir.join(format!("{model}.pt")).exists() {
         return Err(format!("Whisper model `{model}` is not cached at {}; install/cache the model while online before running offline",model_dir.display()));
     }
-    let chunks = ((duration_ms + CHUNK_MS - 1) / CHUNK_MS) as u32;
     for index in 0..chunks {
         let exists:bool=s.db().map_err(|e|e.to_string())?.query_row("SELECT EXISTS(SELECT 1 FROM transcription_chunks WHERE source_id=?1 AND chunk_index=?2)",params![source_id,index],|r|r.get(0)).map_err(|e|e.to_string())?;
         if exists {
