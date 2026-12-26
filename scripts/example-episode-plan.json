@@ -1,0 +1,34 @@
+{
+  "clips": [
+    {
+      "title": "Why Nairobi tap water can run out",
+      "hook": "Where does a city's water go when the tap stops?",
+      "source_in": 8,
+      "source_out": 32,
+      "caption_timebase": "source",
+      "captions": [
+        { "start": 5, "end": 12, "text": "A dry tap doesn't always mean a dry reservoir." },
+        { "start": 12, "end": 17, "text": "Water travels through a network of pipes and storage tanks." },
+        { "start": 17, "end": 22, "text": "Repairs, low pressure and interruptions can disrupt supply." },
+        { "start": 22, "end": 27, "text": "Check your provider's updates before assuming the cause." },
+        { "start": 27, "end": 34, "text": "Small changes at home can help reduce water waste." }
+      ],
+      "style": { "caption_color": "#FFFFFF", "caption_position": "lower", "caption_size": 58 }
+    },
+    {
+      "title": "How Nairobi rain becomes drinking water",
+      "hook": "What happens between a rainstorm and your kitchen tap?",
+      "source_in": 38,
+      "source_out": 62,
+      "caption_timebase": "output",
+      "captions": [
+        { "start": 0, "end": 5, "text": "Rain can collect in rivers, reservoirs and soil." },
+        { "start": 5, "end": 10, "text": "Water intended for drinking must be suitably treated." },
+        { "start": 10, "end": 15, "text": "Treatment removes contaminants and controls harmful microbes." },
+        { "start": 15, "end": 20, "text": "Pipes then carry treated water to homes." },
+        { "start": 20, "end": 24, "text": "Protecting water sources helps protect the supply." }
+      ],
+      "style": { "caption_color": "#FFF5A2", "caption_position": "lower", "caption_size": 58 }
+    }
+  ]
+}

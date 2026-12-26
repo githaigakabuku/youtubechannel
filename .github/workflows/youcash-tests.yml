@@ -23,3 +23,13 @@ jobs:
         run: node --check web/app.js
       - name: Run existing and new Rust tests
         run: cargo test --locked
+      - name: Check local episode producer
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Build local studio
+        run: cargo build --locked
+      - name: Preserve tested Linux studio
+        uses: actions/upload-artifact@v4
+        with:
+          name: youcash-linux
+          path: target/debug/youcash
+          retention-days: 7
