@@ -26,6 +26,22 @@ Put authorised audio or video in `workspace/inbox/`. The app scans only that dir
 4. Save the editing plan and render. The export is H.264/AAC at 1080 × 1920 and 30 fps.
 5. Watch the streamed preview, check captions, sound, safe zones, and rights, then approve or reject with a note.
 
+Source in/out values refer to the original video; the exported Short starts its own playback clock at zero. The editor previews the selected source interval rather than restarting at the beginning. If an SRT belongs to the original long video, select **Original source time** to trim and rebase its cues for a single selected clip. Use **Short output time** for captions that already start on the Short's clock. Import replaces the previous cues after confirmation; overlapping cues are rejected in the editor.
+
+Exports independently seek and trim each source segment. Burned-in captions use wrapped text, exclusive time intervals, and safe zones; the newest caption supersedes an earlier overlapping cue in legacy saved timelines. Review the actual rendered output, not only the editor preview.
+
+### Batch production from an original episode
+
+With the local studio running, Python 3 can drive its existing editing and render API without a paid service:
+
+```sh
+python3 scripts/produce_episode.py --source my-original-episode.mp4 \
+  --plan scripts/example-episode-plan.json --output-dir review-shorts \
+  --confirm-owned --rights-evidence 'Original footage and narration created for this channel'
+```
+
+Adapt the example plan to your footage first. Set different `source_in`/`source_out` ranges per Short, provide captions with `caption_timebase` set to `source` or `output`, and use `--validate-only` to validate without making projects. The helper requires an explicit commercial-rights attestation. It creates separate local projects and MP4s plus a manifest for review; it does not approve or publish exports. Use `--also-instagram` only when you hold rights for both platforms.
+
 ## Find moments in a long source
 
 The Short Builder has a long-source panel with a folder browser. Choose a video from `workspace/inbox/`, your home `Downloads/` folder, or a directory in `YOUCASH_SOURCE_DIRS`, then register it and start analysis. Registration canonicalizes the path and keeps the original video in place. The source must contain both video and audio.
@@ -74,6 +90,7 @@ cargo fmt --check
 cargo test --offline
 cargo clippy --all-targets --all-features -- -D warnings
 node --check web/app.js
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 The integration tests exercise synthetic footage, cached transcription and local ranking, rights gates, release-plan persistence and invalidation, FFmpeg output dimensions, preview, and approval. The CI workflow uses a standard Linux runner and does not need any paid API credentials.

@@ -2,7 +2,7 @@
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const esc = (v = '') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const state = { projects: [], assets: [], sources: [], activeProject: '', activeView: 'overview', localMediaRootId: '', localMediaPath: '', selectedSourcePath: '', providerConfigured: null, publishingProject: '' };
+  const state = { projects: [], assets: [], sources: [], activeProject: '', activeView: 'overview', localMediaRootId: '', localMediaPath: '', selectedSourcePath: '', providerConfigured: null, publishingProject: '', editorProject: '', editorAssets: [], editorRequest: 0, editorReady: false, editorDirty: false, editorRevision: 0, editorSaving: false, candidateLoading: false };
   const views = ['overview','projects','assets','editor','review'];
 
   async function api(path, options = {}) {
@@ -49,7 +49,7 @@
       if ([...el.options].some(o => o.value === previous)) el.value = previous;
     }
     $$('.project-card').forEach(card => {
-      const open = () => { state.activeProject = card.dataset.projectCard; const p = state.projects.find(x => x.id === state.activeProject); $('#editor-project').value = p?.id || ''; $('#asset-project').value = p?.id || ''; setView('editor'); };
+      const open = () => { const id=card.dataset.projectCard; if(!canSwitchEditor(id))return; state.activeProject=id; $('#editor-project').value=id; $('#asset-project').value=id; setView('editor'); };
       card.addEventListener('click', open); card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
     });
   }
@@ -75,9 +75,10 @@
   function selectedProject() { return $('#asset-project').value || $('#editor-project').value || $('#review-project').value || state.activeProject; }
   async function createProject(ev) {
     ev.preventDefault();
+    if(!canSwitchEditor(''))return;
     try {
       const p = await api('/api/projects', { method:'POST', body:JSON.stringify({ title:$('#project-title').value.trim(), channel_profile:'pov_story', target_duration:Number($('#project-duration').value) }) });
-      state.activeProject = p.id; modal(false); $('#project-form').reset(); await refresh(); setView('editor'); $('#editor-project').value = p.id; prepareEditor(); toast('Project created. Add your opening hook when you’re ready.');
+      state.activeProject = p.id; modal(false); $('#project-form').reset(); await refresh(); $('#editor-project').value = p.id; setView('editor'); toast('Project created. Add your opening hook when you’re ready.');
     } catch (e) { toast(e.message,'error'); }
   }
   async function renderAssets() {
@@ -110,26 +111,91 @@
   }
   async function loadStyleReference(projectId) {
     const box=$('#style-report');if(!projectId){box.textContent='Choose a project and upload a reference video.';return;}
-    const ref=await api(`/api/projects/${projectId}/style-reference`);if(!ref){box.innerHTML='<div>No reference analyzed for this project yet.</div>';return;}
+    const ref=await api(`/api/projects/${projectId}/style-reference`);if($('#editor-project').value!==projectId)return;if(!ref){box.innerHTML='<div>No reference analyzed for this project yet.</div>';return;}
     const r=ref.report;box.innerHTML=`<div class="style-report-head"><strong>${esc(ref.file_name)}</strong><video controls playsinline preload="metadata" src="/api/projects/${encodeURIComponent(projectId)}/style-reference/preview"></video></div><p>${r.duration_seconds.toFixed(1)} sec · ${esc(r.resolution)} · ${r.scene_changes.length} detected cuts · average shot ${r.average_shot_seconds.toFixed(1)} sec</p><p><strong>Scene changes:</strong> ${r.scene_changes.length?r.scene_changes.map(t=>`${t.toFixed(1)}s`).join(' · '):'No strong cuts detected'}</p>${r.caption_samples?.length?`<p><strong>Caption text samples (OCR):</strong><br>${r.caption_samples.map(x=>esc(x)).join('<br>')}</p>`:'<p>No caption text detected in sampled frames.</p>'}<p>${esc(r.analysis_note)}</p><button type="button" class="secondary-button small" id="apply-reference-rhythm">Use scene rhythm in sequence</button>`;
     $('#apply-reference-rhythm').addEventListener('click',()=>applyReferenceRhythm(r));
   }
   function applyReferenceRhythm(report){
     const project=state.projects.find(x=>x.id===($('#editor-project').value||state.activeProject));if(!project)return;
-    const duration=project.target_duration,bounds=[0,...report.scene_changes.filter(t=>t>0&&t<report.duration_seconds),report.duration_seconds];
+    if(!state.editorReady || state.editorSaving || state.candidateLoading)return;
+    if($$('.segment-row').some(row=>row.querySelector('.segment-asset').value) && !window.confirm('Replace the current sequence with empty reference-timing slots? Existing captions may need retiming.'))return;
+    const duration=Number($('#duration-select').value),bounds=[0,...report.scene_changes.filter(t=>t>0&&t<report.duration_seconds),report.duration_seconds];
     let shots=bounds.slice(1).map((end,i)=>end-bounds[i]).filter(x=>x>0.2);if(shots.length>10){const stride=shots.length/10;shots=Array.from({length:10},(_,i)=>shots.slice(Math.floor(i*stride),Math.floor((i+1)*stride)).reduce((a,b)=>a+b,0));}
-    const scale=duration/shots.reduce((a,b)=>a+b,0);let used=0;const rows=shots.map((s,i)=>{const part=i===shots.length-1?duration-used:Math.round(s*scale*10)/10;used+=part;return {asset_id:'',source_in:0,source_out:part};});renderSegments(rows);toast('Scene rhythm copied as editable clip slots. Choose your own approved footage for each slot.');
+    const scale=duration/shots.reduce((a,b)=>a+b,0);let used=0;const rows=shots.map((s,i)=>{const part=i===shots.length-1?duration-used:Math.round(s*scale*10)/10;used+=part;return {asset_id:'',source_in:0,source_out:part};});renderSegments(rows);markEditorDirty();toast('Scene rhythm copied as editable clip slots. Choose your own approved footage for each slot.');
   }
-  async function prepareEditor() {
-    const pId=$('#editor-project').value||state.activeProject;
-    if(pId && $('#editor-project').value!==pId) $('#editor-project').value=pId;
-    const p=state.projects.find(x=>x.id===pId); if(!p) return;
-    try { state.assets=await api(`/api/projects/${pId}/assets`); } catch { state.assets=[]; }
-    $('#duration-select').value=String(p.target_duration);if(![...$('#duration-select').options].some(o=>o.value===String(p.target_duration)))$('#duration-select').add(new Option(`${p.target_duration} seconds`,String(p.target_duration))); $('#hook-text').value=p.timeline?.hook||''; renderSegments(p.timeline?.segments||[]); renderCaptions(p.timeline?.captions||[]); $('#hook-counter').textContent=`${$('#hook-text').value.length} / 100`;
-    $('#caption-color').value=p.timeline?.style?.caption_color||'#ffffff';$('#caption-position').value=p.timeline?.style?.caption_position||'lower';$('#caption-size').value=p.timeline?.style?.caption_size||58;loadStyleReference(pId).catch(e=>toast(e.message,'error'));loadSources(pId).catch(e=>toast(e.message,'error'));updateSequenceTotal();
-    const music=$('#music-asset'); music.innerHTML=`<option value="">No music track</option>${state.assets.filter(a=>a.width===0&&a.has_audio).map(a=>`<option value="${esc(a.id)}" ${p.timeline?.music_asset_id===a.id?'selected':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}`;
+  function canSwitchEditor(id) {
+    if(state.editorSaving||state.candidateLoading){toast('Wait for the current editing operation to finish.','error');return false;}
+    return !state.editorDirty || state.editorProject===id || window.confirm('Discard unsaved edits before switching projects?');
   }
-  async function loadSources(projectId){state.sources=await api(`/api/projects/${projectId}/sources`);renderSources(projectId);}
+  function markEditorDirty() {
+    if(!state.editorReady)return;
+    state.editorDirty=true;state.editorRevision++;
+    $('#editor-save-state').textContent='Unsaved changes';
+  }
+  function setEditorReady(ready) {
+    state.editorReady=ready;
+    for(const selector of ['#save-timeline','#render-short','#add-segment','#add-caption','#clear-captions','#srt-file','#hook-text','#caption-color','#caption-position','#caption-size','#music-asset','#srt-timing-mode'])$(selector).disabled=!ready;
+    $$('.segment-row input,.segment-row select,.segment-row button,.caption-row input,.caption-row button').forEach(el=>el.disabled=!ready);
+  }
+  function setEditorSaved() {
+    state.editorDirty=false;
+    $('#editor-save-state').textContent='Editing plan saved';
+  }
+  function updateEditorMusic(assets,selected) {
+    const music=$('#music-asset');
+    music.innerHTML=`<option value="">No music track</option>${assets.filter(a=>a.width===0&&a.has_audio).map(a=>`<option value="${esc(a.id)}" ${selected===a.id?'selected':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}`;
+  }
+  async function prepareEditor(force=false) {
+    if(!force&&(state.candidateLoading||state.editorSaving))return;
+    const pId=$('#editor-project').value;
+    const request=++state.editorRequest;
+    const same=state.editorProject===pId;
+    const preserve=same&&state.editorReady&&state.editorDirty&&!force;
+    if(!preserve) {
+      state.editorProject=pId;state.editorDirty=false;setEditorReady(false);
+      $('#editor-save-state').textContent=pId?'Loading editing plan…':'Choose a project';
+      // Never display the previous project's source or editable timeline while loading.
+      $('#source-list').textContent='';$('#style-report').textContent='';
+      $('#segment-list').textContent='';$('#caption-list').textContent='';
+      $('#hook-text').value='';$('#hook-counter').textContent='0 / 100';
+      updateSequenceTotal();
+    }
+    if(!pId)return;
+    try {
+      const [p,assets]=await Promise.all([api(`/api/projects/${pId}`),api(`/api/projects/${pId}/assets`)]);
+      if(request!==state.editorRequest||$('#editor-project').value!==pId)return;
+      state.editorAssets=assets;
+      const cached=state.projects.findIndex(x=>x.id===pId);if(cached!==-1)state.projects[cached]=p;
+      if(preserve) {
+        // Update rights/asset choices without discarding the current source trims.
+        $$('.segment-row').forEach(row=>{const select=row.querySelector('.segment-asset');select.innerHTML=segmentOptions(assets,select.value);updateSegmentLimits(row);});
+        updateEditorMusic(assets,$('#music-asset').value);
+      } else {
+        const duration=$('#duration-select'),value=String(p.target_duration);
+        if(![...duration.options].some(o=>o.value===value))duration.add(new Option(`${value} seconds`,value));
+        duration.value=value;
+        $('#hook-text').value=p.timeline?.hook||'';$('#hook-counter').textContent=`${$('#hook-text').value.length} / 100`;
+        renderSegments(p.timeline?.segments||[]);renderCaptions(p.timeline?.captions||[]);
+        $('#caption-color').value=p.timeline?.style?.caption_color||'#ffffff';
+        $('#caption-position').value=p.timeline?.style?.caption_position||'lower';
+        $('#caption-size').value=p.timeline?.style?.caption_size||58;
+        $('#srt-timing-mode').value='output';
+        updateEditorMusic(assets,p.timeline?.music_asset_id);
+        setEditorReady(true);
+        $('#editor-save-state').textContent=p.timeline?'Editing plan saved':'New editing plan';
+      }
+      updateSequenceTotal();
+      loadStyleReference(pId).catch(e=>toast(e.message,'error'));
+      loadSources(pId).catch(e=>toast(e.message,'error'));
+    } catch(error) {
+      if(request===state.editorRequest){$('#editor-save-state').textContent='Could not load editing plan';toast(error.message,'error');}
+    }
+  }
+  async function loadSources(projectId){
+    const sources=await api(`/api/projects/${projectId}/sources`);
+    if($('#editor-project').value!==projectId)return;
+    state.sources=sources;renderSources(projectId);
+  }
   function setupLocalMediaTools() {
     const panel = $('.source-analysis-panel');
     const pathRow = $('.source-register-row', panel);
@@ -318,7 +384,7 @@
       return `<article class="source-card" data-source="${esc(source.id)}">
         <div class="source-card-head"><div><strong>${esc(source.file_name)}</strong><p>${(source.duration_ms/1000/60).toFixed(1)} min · ${source.width} × ${source.height} · ${formatBytes(source.file_size)}</p></div><span class="rights-badge">${esc(source.analysis_state||'not analyzed').replaceAll('_',' ')}</span></div>
         <div class="source-actions"><label class="analysis-mode-label">Ranking mode<select class="analysis-mode" ${running?'disabled':''} aria-label="Ranking mode for ${esc(source.file_name)}"><option value="local" selected>Local · no API cost</option><option value="openai">OpenAI · paid API</option></select></label><button type="button" class="secondary-button small" data-start-analysis="${esc(source.id)}" ${running?'disabled':''}>${running?'Analysis running…':'Analyze / resume'}</button><span class="source-job-state" data-job-state>${esc(source.analysis_error||'')}</span></div>
-        <video class="source-preview" controls preload="none" src="/api/sources/${encodeURIComponent(source.id)}/preview" aria-label="Preview source ${esc(source.file_name)}"></video><div class="candidate-list" data-candidates></div></article>`;
+        <video class="source-preview" controls playsinline preload="metadata" src="/api/sources/${encodeURIComponent(source.id)}/preview" aria-label="Preview source ${esc(source.file_name)}"></video><div class="candidate-list" data-candidates></div></article>`;
     }).join('');
     box.querySelectorAll('[data-start-analysis]').forEach(button=>button.addEventListener('click',()=>startAnalysis(projectId,button.dataset.startAnalysis)));
     box.querySelectorAll('.source-card').forEach(card=>{
@@ -371,67 +437,235 @@
       setTimeout(()=>pollAnalysis(projectId,sourceId,jobId),2500);
     } catch(error) { toast(error.message,'error'); }
   }
+  function candidateBounds(candidate) {
+    const start_ms=Number(candidate.start_ms), suggestedEnd=Number(candidate.end_ms);
+    const duration_seconds=Math.min(180,Math.floor((suggestedEnd-start_ms)/1000));
+    if(!Number.isInteger(start_ms)||!Number.isInteger(suggestedEnd)||start_ms<0||duration_seconds<20)throw new Error('Candidate must contain at least 20 valid source seconds.');
+    return {start_ms,end_ms:start_ms+duration_seconds*1000,duration_seconds};
+  }
   async function loadCandidates(sourceId) {
     const candidates=await api(`/api/sources/${encodeURIComponent(sourceId)}/candidates`);
     const card=$(`[data-source="${CSS.escape(sourceId)}"]`);
     if(!card)return;
     const box=card.querySelector('[data-candidates]');
-    box.innerHTML=candidates.length?`<h4>Candidate moments (${candidates.length})</h4><p class="field-hint">Review the suggested timing, hook and captions. Scores measure editorial relevance only; they do not predict performance.</p>${candidates.map((c,i)=>{
+    box.innerHTML=candidates.length?`<h4>Candidate moments (${candidates.length})</h4><p class="field-hint">Review the suggested source ranges. Scores measure editorial relevance only; they do not predict performance.</p>${candidates.map((c,i)=>{
       const provider=String(c.provider||'');
       const method=provider==='local'||provider.startsWith('local:')?'Local heuristic':provider==='openai'||provider.startsWith('openai:')?'OpenAI ranking':'Editorial ranking';
-      return `<article class="candidate-card"><div><strong>${String(i+1).padStart(2,'0')} · ${formatClock(c.start_ms)}–${formatClock(c.end_ms)}</strong><span class="candidate-score">${method} · ${Math.round(c.score*100)}/100</span></div><p>${esc(c.why_watch)}</p><p class="candidate-hook">Hook idea: ${esc(c.hook)}</p>${c.context_needed?`<small>Context: ${esc(c.context_needed)}</small>`:''}<div><button type="button" class="secondary-button small" data-preview-time="${c.start_ms}">Preview moment</button> <button type="button" class="create-button small" data-use-candidate="${esc(c.id)}">Use this moment</button></div></article>`;
-    }).join('')}`:'<div class="timeline-empty">No candidates yet. Run Analyze / resume.</div>';
-    box.querySelectorAll('[data-preview-time]').forEach(button=>button.addEventListener('click',()=>{const video=card.querySelector('video');video.currentTime=Number(button.dataset.previewTime)/1000;video.play().catch(()=>{});}));
-    box.querySelectorAll('[data-use-candidate]').forEach(button=>button.addEventListener('click',()=>useCandidate(button.dataset.useCandidate)));
+      let cut;
+      try{cut=candidateBounds(c);}catch{return '';}
+      return `<article class="candidate-card"><div><strong>${String(i+1).padStart(2,'0')} · Source ${formatClock(cut.start_ms)}–${formatClock(cut.end_ms)}</strong><span class="candidate-score">${method} · ${Math.round(c.score*100)}/100</span></div><p class="cut-duration">Short: ${cut.duration_seconds}s · Output begins at 0:00</p><p>${esc(c.why_watch)}</p><p class="candidate-hook">Hook idea: ${esc(c.hook)}</p>${c.context_needed?`<small>Context: ${esc(c.context_needed)}</small>`:''}<div><button type="button" class="secondary-button small" data-preview-candidate="${esc(c.id)}">Preview moment</button> <button type="button" class="create-button small" data-use-candidate="${esc(c.id)}">Use this moment</button></div></article>`;
+    }).join('')}`:'<div class="timeline-empty">No usable candidates yet. Run Analyze / resume.</div>';
+    box.querySelectorAll('[data-preview-candidate]').forEach(button=>button.addEventListener('click',()=>{
+      const candidate=candidates.find(c=>c.id===button.dataset.previewCandidate);previewMoment(card.querySelector('video'),candidateBounds(candidate));
+    }));
+    box.querySelectorAll('[data-use-candidate]').forEach(button=>button.addEventListener('click',()=>useCandidate(candidates.find(c=>c.id===button.dataset.useCandidate),button)));
   }
-  function formatClock(ms){const total=Math.floor(Number(ms)/1000),h=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`;}
-  async function useCandidate(candidateId){try{await api(`/api/candidates/${candidateId}/use`,{method:'POST',body:JSON.stringify({})});await refresh();setView('editor');await prepareEditor();toast('Candidate loaded into the editor. Check rights, captions, hook, and clip timing before rendering.');}catch(error){toast(error.message,'error');}}
+  function formatClock(ms) {
+    const total=Math.floor(Number(ms)/1000),h=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60,fraction=Math.round(Number(ms)%1000);
+    return `${h?`${h}:${String(m).padStart(2,'0')}`:m}:${String(s).padStart(2,'0')}${fraction?`.${String(fraction).padStart(3,'0')}`:''}`;
+  }
+  const momentPreviews=new WeakMap();
+  function previewMoment(video,{start_ms,end_ms}) {
+    momentPreviews.get(video)?.abort();
+    const controller=new AbortController(),opts={signal:controller.signal};
+    momentPreviews.set(video,controller);
+    video.pause();
+    const start=start_ms/1000,end=end_ms/1000;
+    const fail=message=>{controller.abort();toast(message,'error');};
+    const begin=()=>{
+      if(!video.isConnected)return controller.abort();
+      if(Math.abs(video.currentTime-start)>.08)return fail('Could not seek to the candidate start.');
+      video.addEventListener('timeupdate',()=>{
+        if(video.currentTime>=end){video.pause();video.currentTime=end;controller.abort();}
+      },opts);
+      video.play().catch(()=>{if(!controller.signal.aborted)toast('Preview positioned at the candidate start. Press Play to watch.');});
+    };
+    const seek=()=>{
+      if(!video.isConnected)return controller.abort();
+      if(!Number.isFinite(video.duration)||start>=video.duration||end>video.duration+.1)return fail('Candidate is outside the available video.');
+      try {
+        video.currentTime=start;
+        if(video.seeking)video.addEventListener('seeked',begin,{...opts,once:true});
+        else begin();
+      }catch(error){fail(error.message);}
+    };
+    video.addEventListener('error',()=>fail('Could not load the source preview.'),{...opts,once:true});
+    if(video.readyState>=1)seek();else{video.addEventListener('loadedmetadata',seek,{...opts,once:true});video.load();}
+  }
+  async function useCandidate(candidate,button){
+    if(state.candidateLoading||state.editorSaving||!state.editorReady)return;
+    const id=$('#editor-project').value;
+    const project=state.projects.find(p=>p.id===id);
+    if((state.editorDirty||project?.timeline)&&!window.confirm('Replace this project’s current editing plan (including captions and hook) with the selected moment?'))return;
+    state.candidateLoading=true;button.disabled=true;setEditorReady(false);
+    let applied=false;
+    try {
+      const cut=candidateBounds(candidate);
+      await api(`/api/candidates/${encodeURIComponent(candidate.id)}/use`,{method:'POST',body:JSON.stringify(cut)});
+      applied=true;state.editorDirty=false;
+      await prepareEditor(true);
+      refresh().catch(error=>toast(error.message,'error'));
+      toast(`Loaded source ${formatClock(cut.start_ms)}–${formatClock(cut.end_ms)}. Captions now use Short-relative times.`);
+    }catch(error){toast(error.message,'error');}
+    finally{state.candidateLoading=false;button.disabled=false;if(!applied)setEditorReady(true);}
+  }
+  function segmentOptions(assets,selected='') {
+    const missing=selected&&!assets.some(a=>a.id===selected);
+    return `<option value="">Choose asset</option>${missing?`<option value="${esc(selected)}" selected>Missing asset</option>`:''}${assets.map(a=>`<option value="${esc(a.id)}" ${a.id===selected?'selected':''} ${a.id!==selected&&(a.width===0||a.review_status!=='approved')?'disabled':''}>${esc(a.file_name)}${a.width===0?' · audio only':a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}`;
+  }
+  function segmentMarkup(v,i=0) {
+    return `<div class="segment-row"><div class="segment-index"><b>${String(i+1).padStart(2,'0')}</b><select class="segment-asset" aria-label="Clip ${i+1}">${segmentOptions(state.editorAssets,v.asset_id)}</select></div><input class="segment-in" type="number" min="0" step="0.001" value="${esc(v.source_in??0)}" aria-label="Original source in seconds"><input class="segment-out" type="number" min="0.001" step="0.001" value="${esc(v.source_out??20)}" aria-label="Original source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button><span class="segment-output field-hint"></span></div>`;
+  }
+  function updateSegmentLimits(row) {
+    const asset=state.editorAssets.find(a=>a.id===row.querySelector('.segment-asset').value);
+    const inputs=[row.querySelector('.segment-in'),row.querySelector('.segment-out')];
+    inputs.forEach(input=>{if(asset)input.max=asset.duration;else input.removeAttribute('max');});
+  }
+  function bindSegment(row) {
+    row.querySelector('.remove-button').addEventListener('click',()=>{row.remove();renumberSegments();updateSequenceTotal();markEditorDirty();});
+    row.querySelectorAll('.segment-in,.segment-out').forEach(input=>input.addEventListener('input',updateSequenceTotal));
+    row.querySelector('.segment-asset').addEventListener('change',()=>updateSegmentLimits(row));
+    updateSegmentLimits(row);
+  }
   function renderSegments(existing=[]) {
-    const box=$('#segment-list'); if(!state.assets.length){box.innerHTML='<div class="timeline-empty">Scan your inbox in Asset library to load project clips.</div>';return;}
-    const usable=state.assets;
-    const values=existing.length?existing:[{asset_id:'',source_in:0,source_out:Math.min(20,usable[0]?.duration||20)}];
-    box.innerHTML=values.map((v,i)=>`<div class="segment-row"><div class="segment-index"><b>${String(i+1).padStart(2,'0')}</b><select class="segment-asset" aria-label="Clip ${i+1}"><option value="">Choose asset</option>${usable.map(a=>`<option value="${esc(a.id)}" ${a.id===v.asset_id?'selected':''} ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="${Number(v.source_in)||0}" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="${Number(v.source_out)||20}" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`).join('');
-    $$('.remove-button',box).forEach(btn=>btn.addEventListener('click',()=>{btn.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();}));
-    box.querySelectorAll('.segment-in,.segment-out').forEach(input=>input.addEventListener('input',updateSequenceTotal));
-    box.querySelectorAll('.segment-asset').forEach(select=>select.addEventListener('change',()=>{const asset=usable.find(a=>a.id===select.value),row=select.closest('.segment-row');if(asset){row.querySelector('.segment-out').max=asset.duration;row.querySelector('.segment-out').placeholder=`max ${asset.duration.toFixed(1)}s`;}}));updateSequenceTotal();
+    const box=$('#segment-list');
+    if(!state.editorAssets.length&&!existing.length){box.innerHTML='<div class="timeline-empty">Scan your inbox in Asset library to load project clips.</div>';updateSequenceTotal();return;}
+    const values=existing.length?existing:[{asset_id:'',source_in:0,source_out:Math.min(Number($('#duration-select').value)||20,state.editorAssets.find(a=>a.width>0)?.duration||20)}];
+    box.innerHTML=values.map(segmentMarkup).join('');
+    $$('.segment-row',box).forEach(bindSegment);updateSequenceTotal();
   }
-  function updateSequenceTotal(){const total=$$('.segment-row',$('#segment-list')).reduce((sum,row)=>sum+Math.max(0,Number(row.querySelector('.segment-out').value)-Number(row.querySelector('.segment-in').value)),0);$('#timeline-total').textContent=`Sequence total: ${total.toFixed(1)}s / ${$('#duration-select').value||'—'}s`;}
-  function renumberSegments(){ $$('.segment-index b',$('#segment-list')).forEach((b,i)=>b.textContent=String(i+1).padStart(2,'0')); }
+  const secondsToMs=value=>value===''?NaN:Math.round(Number(value)*1000);
+  const clockSeconds=ms=>formatClock(ms);
+  function readSegments() {
+    return $$('.segment-row',$('#segment-list')).map(row=>({
+      asset_id:row.querySelector('.segment-asset').value,
+      source_in:secondsToMs(row.querySelector('.segment-in').value),
+      source_out:secondsToMs(row.querySelector('.segment-out').value)
+    }));
+  }
+  function updateSequenceTotal() {
+    let total=0;
+    $$('.segment-row',$('#segment-list')).forEach(row=>{
+      const start=secondsToMs(row.querySelector('.segment-in').value),end=secondsToMs(row.querySelector('.segment-out').value);
+      const length=Number.isFinite(start)&&Number.isFinite(end)&&end>start?end-start:0;
+      row.querySelector('.segment-output').textContent=length?`Short output: ${clockSeconds(total)}–${clockSeconds(total+length)} (${length/1000}s)`:'Enter a valid source range.';
+      total+=length;
+    });
+    $('#timeline-total').textContent=`Sequence total: ${total/1000}s / ${$('#duration-select').value||'—'}s`;
+  }
+  function renumberSegments(){ $$('.segment-index b',$('#segment-list')).forEach((b,i)=>{b.textContent=String(i+1).padStart(2,'0');b.nextElementSibling.setAttribute('aria-label',`Clip ${i+1}`);}); }
   function renderCaptions(rows=[]) { $('#caption-list').innerHTML=rows.map(captionRow).join(''); bindCaptionRemoval(); }
-  function captionRow(c={text:'',start:3,end:6}) { return `<div class="caption-row"><input class="caption-text" maxlength="180" value="${esc(c.text)}" placeholder="Caption line" aria-label="Caption text"><input class="caption-start" type="number" min="0" step="0.1" value="${Number(c.start)||0}" aria-label="Caption start time"><input class="caption-end" type="number" min="0.1" step="0.1" value="${Number(c.end)||3}" aria-label="Caption end time"><button type="button" class="remove-button" aria-label="Remove caption">×</button></div>`; }
-  function bindCaptionRemoval(){ $$('.caption-row .remove-button').forEach(b=>b.addEventListener('click',()=>b.closest('.caption-row').remove())); }
-  async function addSegment(){
-    const id=$('#editor-project').value||state.activeProject;if(!id){toast('Create a project first.','error');return;}
-    try{state.assets=await api(`/api/projects/${id}/assets`);const row=document.createElement('div');row.innerHTML=segmentMarkup(state.assets);$('#segment-list').append(row.firstElementChild);renumberSegments();$('.remove-button',$('#segment-list').lastElementChild)?.addEventListener('click',e=>{e.currentTarget.closest('.segment-row').remove();renumberSegments();updateSequenceTotal();});$('#segment-list').lastElementChild.querySelectorAll('.segment-in,.segment-out').forEach(x=>x.addEventListener('input',updateSequenceTotal));updateSequenceTotal();}
-    catch(e){toast(e.message,'error');}
+  function captionRow(c={text:'',start:0,end:3}) {
+    return `<div class="caption-row"><input class="caption-text" maxlength="180" value="${esc(c.text)}" placeholder="Caption line" aria-label="Caption text"><input class="caption-start" type="number" min="0" step="0.001" value="${esc(c.start??0)}" aria-label="Short output caption start seconds"><input class="caption-end" type="number" min="0.001" step="0.001" value="${esc(c.end??3)}" aria-label="Short output caption end seconds"><button type="button" class="remove-button" aria-label="Remove caption">×</button></div>`;
   }
-  function segmentMarkup(assets){return `<div class="segment-row"><div class="segment-index"><b>00</b><select class="segment-asset"><option value="">Choose asset</option>${assets.map(a=>`<option value="${esc(a.id)}" ${a.width===0||a.review_status!=='approved'?'disabled':''}>${esc(a.file_name)}${a.review_status==='approved'?'':' · rights pending'}</option>`).join('')}</select></div><input class="segment-in" type="number" min="0" step="0.1" value="0" aria-label="Source in seconds"><input class="segment-out" type="number" min="0.1" step="0.1" value="10" aria-label="Source out seconds"><button type="button" class="remove-button" aria-label="Remove clip">×</button></div>`;}
-  async function saveTimeline(){
-    const id=$('#editor-project').value||state.activeProject;const p=state.projects.find(x=>x.id===id);if(!p){toast('Choose a project first.','error');return false;}
-    const rows=$$('.segment-row',$('#segment-list'));let time=0;const segments=[];
-    for(const row of rows){const asset=row.querySelector('.segment-asset').value;const start=Number(row.querySelector('.segment-in').value);const end=Number(row.querySelector('.segment-out').value);if(!asset||!Number.isFinite(start)||!Number.isFinite(end)||end<=start){toast('Choose an asset and enter a valid source range for every clip.','error');return false;}const duration=end-start;segments.push({asset_id:asset,source_in:start,source_out:end,timeline_start:time,timeline_end:time+duration});time+=duration;}
-    const duration=Number($('#duration-select').value);if(Math.abs(time-duration)>.05){toast(`Clip lengths total ${time.toFixed(1)} seconds. Adjust them to exactly ${duration} seconds.`,'error');return false;}
-    const captions=$$('.caption-row',$('#caption-list')).map(r=>({text:r.querySelector('.caption-text').value.trim(),start:Number(r.querySelector('.caption-start').value),end:Number(r.querySelector('.caption-end').value)}));
-    try{const t={version:1,project_id:id,output:{width:1080,height:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null,style:{caption_color:$('#caption-color').value.toUpperCase(),caption_position:$('#caption-position').value,caption_size:Number($('#caption-size').value)}};await api(`/api/projects/${id}/timeline`,{method:'PUT',body:JSON.stringify(t)});await refresh();toast('Editing plan saved. Rights are checked again before rendering.');return true;}
-    catch(e){toast(e.message,'error');return false;}
+  function bindCaptionRemoval(){ $$('.caption-row .remove-button').forEach(b=>b.onclick=()=>{b.closest('.caption-row').remove();markEditorDirty();}); }
+  function readCaptions() {
+    return $$('.caption-row',$('#caption-list')).map(r=>({text:r.querySelector('.caption-text').value.trim(),start:secondsToMs(r.querySelector('.caption-start').value)/1000,end:secondsToMs(r.querySelector('.caption-end').value)/1000}));
+  }
+  function addCaption() {
+    if(!state.editorReady)return;
+    const duration=Number($('#duration-select').value);
+    const start=Math.max(0,...readCaptions().map(c=>Number.isFinite(c.end)?c.end:0));
+    if(start>=duration){toast('No time remains after the last caption. Edit or remove a caption before adding another.','error');return;}
+    $('#caption-list').insertAdjacentHTML('beforeend',captionRow({text:'',start,end:Math.min(duration,start+3)}));
+    bindCaptionRemoval();markEditorDirty();$('.caption-text',$('#caption-list').lastElementChild)?.focus();
+  }
+  function clearCaptions() {
+    if(!state.editorReady||!$('.caption-row'))return;
+    if(window.confirm('Remove all captions from this editing plan?')){renderCaptions([]);markEditorDirty();}
+  }
+  async function addSegment() {
+    const id=$('#editor-project').value;
+    if(!id||!state.editorReady)return;
+    try {
+      const assets=await api(`/api/projects/${id}/assets`);
+      if($('#editor-project').value!==id||!state.editorReady)return;
+      state.editorAssets=assets;
+      if(!assets.some(a=>a.width>0)){toast('Add a video asset before adding a clip.','error');return;}
+      $('#segment-list .timeline-empty')?.remove();
+      $('#segment-list').insertAdjacentHTML('beforeend',segmentMarkup({asset_id:'',source_in:0,source_out:10}));
+      const row=$('#segment-list').lastElementChild;bindSegment(row);renumberSegments();updateSequenceTotal();markEditorDirty();
+    }catch(error){toast(error.message,'error');}
+  }
+  function validateCaptionCues(rows,duration) {
+    const cues=rows.map((cue,i)=>({...cue,text:cue.text.trim(),row:i+1})).sort((a,b)=>a.start-b.start||a.end-b.end);
+    let previous=null;
+    for(const cue of cues) {
+      if(!cue.text || [...cue.text].length>180)throw new Error(`Caption ${cue.row}: use 1–180 characters.`);
+      if(!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.start<0||cue.end<=cue.start||cue.end>duration)throw new Error(`Caption ${cue.row}: times must stay within 0–${duration}s of the Short and end after the start.`);
+      if(previous&&cue.start<previous.end)throw new Error(`Captions ${previous.row} and ${cue.row} overlap. Adjust their output times so only one appears at once.`);
+      previous=cue;
+    }
+    return cues.map(({text,start,end})=>({text,start,end}));
+  }
+  async function saveTimeline() {
+    const id=$('#editor-project').value;
+    if(!id||!state.editorReady||state.editorProject!==id||state.editorSaving||state.candidateLoading){toast('Wait until a project’s editing plan is ready.','error');return false;}
+    const duration=Number($('#duration-select').value);
+    let time=0;const segments=[];
+    try {
+      const rows=readSegments();
+      if(!rows.length)throw new Error('Add at least one video clip.');
+      rows.forEach((row,i)=>{
+        const asset=state.editorAssets.find(a=>a.id===row.asset_id);
+        const {source_in:start,source_out:end}=row;
+        if(!asset||asset.width===0||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw new Error(`Clip ${i+1}: choose a video and enter a valid original source range.`);
+        if(end>Math.round(asset.duration*1000)+50)throw new Error(`Clip ${i+1}: source out exceeds the available ${asset.duration.toFixed(3)}s video.`);
+        const length=end-start;segments.push({asset_id:asset.id,source_in:start/1000,source_out:end/1000,timeline_start:time/1000,timeline_end:(time+length)/1000});
+        time+=length;
+      });
+      if(time!==duration*1000)throw new Error(`Clip lengths total ${time/1000} seconds. Adjust them to exactly ${duration} seconds.`);
+      const captions=validateCaptionCues(readCaptions(),duration);
+      const revision=state.editorRevision;
+      state.editorSaving=true;
+      const t={version:1,project_id:id,output:{width:1080,height:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null,style:{caption_color:$('#caption-color').value.toUpperCase(),caption_position:$('#caption-position').value,caption_size:Number($('#caption-size').value)}};
+      await api(`/api/projects/${id}/timeline`,{method:'PUT',body:JSON.stringify(t)});
+      if(state.editorProject===id&&state.editorRevision===revision)setEditorSaved();
+      refresh().catch(error=>toast(error.message,'error'));
+      if(state.editorRevision!==revision){toast('Earlier edits saved; newer changes still need saving.','error');return false;}
+      toast('Editing plan saved. Rights are checked again before rendering.');return id;
+    }catch(error){toast(error.message,'error');return false;}
+    finally{state.editorSaving=false;}
   }
   function parseSrtTimestamp(value) {
-    const m=value.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/);
-    return m ? Number(m[1])*3600+Number(m[2])*60+Number(m[3])+Number(m[4])/1000 : NaN;
+    const m=value.trim().match(/^(\d{2,}):(\d{2}):(\d{2})[,.](\d{3})$/);
+    return m&&Number(m[2])<60&&Number(m[3])<60 ? Number(m[1])*3600000+Number(m[2])*60000+Number(m[3])*1000+Number(m[4]) : NaN;
+  }
+  function parseSrt(text) {
+    return text.replace(/^\uFEFF/,'').replace(/\r/g,'').trim().split(/\n\s*\n/).map((block,i)=>{
+      const lines=block.split('\n');const line=lines.findIndex(x=>x.includes('-->'));
+      if(line<0)throw new Error(`SRT cue ${i+1} has no timestamp range.`);
+      const times=lines[line].split('-->');if(times.length!==2)throw new Error(`SRT cue ${i+1} has an invalid timestamp range.`);
+      const [start,end]=times.map(parseSrtTimestamp);
+      const caption=lines.slice(line+1).join(' ').trim();
+      if(!caption||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw new Error(`SRT cue ${i+1} has invalid text or timing.`);
+      return {text:caption,start,end};
+    });
+  }
+  function importCaptionCues(cues,mode,segments,duration) {
+    if(mode==='source') {
+      if(segments.length!==1||!segments[0].asset_id)throw new Error('Original-source SRT timing requires one selected video clip. For a multi-clip edit, import Short output timings instead.');
+      const {source_in:start,source_out:end}=segments[0];
+      if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end-start!==duration*1000)throw new Error('Set a valid clip source range matching the target duration before rebasing SRT captions.');
+      cues=cues.filter(c=>c.end>start&&c.start<end).map(c=>({text:c.text,start:Math.max(c.start,start)-start,end:Math.min(c.end,end)-start}));
+      if(!cues.length)throw new Error('No SRT captions fall inside this selected source range.');
+    }
+    try{return validateCaptionCues(cues.map(c=>({text:c.text,start:c.start/1000,end:c.end/1000})),duration);}
+    catch(error){throw new Error(mode==='output'?`${error.message} If this SRT uses the original long video clock, choose Original source time.`:error.message);}
   }
   async function importSrt(event) {
-    const file=event.target.files?.[0]; if(!file)return;
+    const file=event.target.files?.[0];if(!file)return;
+    const id=$('#editor-project').value,revision=state.editorRevision,mode=$('#srt-timing-mode').value;
     try {
-      const text=(await file.text()).replace(/^\uFEFF/,'').replace(/\r/g,'');
-      const imported=text.split(/\n\s*\n/).map(block=>{
-        const lines=block.split('\n').filter(Boolean); const index=lines.findIndex(line=>line.includes('-->'));
-        if(index<0)return null; const [start,end]=lines[index].split('-->').map(parseSrtTimestamp); const caption=lines.slice(index+1).join(' ').trim();
-        return caption&&Number.isFinite(start)&&Number.isFinite(end)&&end>start?{text:caption,start,end}:null;
-      }).filter(Boolean);
-      if(!imported.length)throw new Error('No valid SRT caption cues were found.');
-      $('#caption-list').insertAdjacentHTML('beforeend',imported.map(captionRow).join(''));bindCaptionRemoval();toast(`Imported ${imported.length} caption cues from ${file.name}.`);
-    } catch(error){toast(error.message,'error');}
-    event.target.value='';
+      if(!state.editorReady)throw new Error('Load an editing project before importing captions.');
+      const imported=parseSrt(await file.text());
+      if(id!==$('#editor-project').value||revision!==state.editorRevision||mode!==$('#srt-timing-mode').value||!state.editorReady)throw new Error('The edit changed while reading SRT. Import again when the clip is ready.');
+      const rows=importCaptionCues(imported,mode,readSegments(),Number($('#duration-select').value));
+      if($('.caption-row')&&!window.confirm(`Replace all existing captions with ${rows.length} SRT cues?`))return;
+      renderCaptions(rows);markEditorDirty();
+      toast(`Imported ${rows.length} caption cues from ${file.name}${mode==='source'?', trimmed and shifted to the Short’s clock':''}.`);
+    }catch(error){toast(error.message,'error');}
+    finally{event.target.value='';}
   }
   async function prepareReview(){
     const pId=$('#review-project').value, p=state.projects.find(x=>x.id===pId);
@@ -555,8 +789,8 @@
     } catch(error) { toast(error.message,'error'); }
     finally{button.disabled=false;}
   }
-  async function startRender(){
-    const id=$('#editor-project').value||state.activeProject;if(!id){toast('Choose a project first.','error');return;}
+  async function startRender(id){
+    if(!id){toast('Choose a project first.','error');return;}
     try{const queued=await api(`/api/projects/${id}/render`,{method:'POST',body:'{}'});toast('Rendering your Short locally…');let job=queued;const deadline=Date.now()+180000;while(['queued','validating','rendering'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,650));job=await api(`/api/jobs/${queued.id}`);}if(job.status==='failed'){toast(job.error||'Render failed.','error');return;}if(job.status!=='completed'){toast('Render is taking longer than expected. Check Review & export for its status.','error');return;}await refresh();$('#review-project').value=id;setView('review');prepareReview();toast('Render complete. Watch the preview and record your decision.');}
     catch(e){toast(e.message,'error');}
   }
@@ -573,21 +807,25 @@
   $('#scan-assets').addEventListener('click',scanAssets);$('#asset-project').addEventListener('change',renderAssets);
   $('#asset-upload').addEventListener('change',async e=>{const id=$('#asset-project').value||state.activeProject;if(!id){toast('Choose a project before uploading media.','error');e.target.value='';return;}try{await uploadLocal(e.target,`/api/projects/${id}/assets/upload`,id);$('#asset-project').value=id;await renderAssets();await refresh();toast('Media uploaded. Add its source in/out seconds in the builder and record rights before rendering.');}catch(error){toast(error.message,'error');}});
   $('#style-upload').addEventListener('change',async e=>{const id=$('#editor-project').value||state.activeProject;if(!id){toast('Choose a project first.','error');e.target.value='';return;}$('#style-report').textContent='Uploading and analyzing local scene changes…';try{await uploadLocal(e.target,`/api/projects/${id}/style-reference`,id);await loadStyleReference(id);toast('Reference analyzed.');}catch(error){toast(error.message,'error');$('#style-report').textContent=error.message;}});
-  $('#editor-project').addEventListener('change',async e=>{state.activeProject=e.target.value;try{state.assets=await api(`/api/projects/${state.activeProject}/assets`);}catch{state.assets=[];}prepareEditor();});
+  $('#editor-project').addEventListener('change',e=>{if(!canSwitchEditor(e.target.value)){e.target.value=state.editorProject;return;}state.activeProject=e.target.value;prepareEditor();});
   $('#review-project').addEventListener('change',prepareReview);
   $('#publish-form').addEventListener('submit',schedulePublication);
   $('#publish-platform').addEventListener('change',applyPublishPlatformLimits);
   $('#refresh-publishing').addEventListener('click',()=>loadPublishing($('#review-project').value));
   $('#publishing-queue').addEventListener('click',event=>{const button=event.target.closest('[data-publish-cancel]');if(button)cancelPublication(button);});
   $('#publishing-queue').addEventListener('submit',recordPublication);
-  $('#srt-file').addEventListener('change',importSrt);$('#add-segment').addEventListener('click',addSegment);$('#add-caption').addEventListener('click',()=>{$('#caption-list').insertAdjacentHTML('beforeend',captionRow());bindCaptionRemoval();$('.caption-text',$('#caption-list').lastElementChild)?.focus();});
-  $('#save-timeline').addEventListener('click',saveTimeline);$('#render-short').addEventListener('click',async()=>{if(await saveTimeline())await startRender();});$('#hook-text').addEventListener('input',e=>$('#hook-counter').textContent=`${e.target.value.length} / 100`);
+  $('#srt-file').addEventListener('change',importSrt);$('#add-segment').addEventListener('click',addSegment);$('#add-caption').addEventListener('click',addCaption);$('#clear-captions').addEventListener('click',clearCaptions);
+  const editFields='#hook-text,.segment-asset,.segment-in,.segment-out,.caption-text,.caption-start,.caption-end,#caption-color,#caption-position,#caption-size,#music-asset';
+  $('#view-editor').addEventListener('input',e=>{if(e.target.matches(editFields))markEditorDirty();});
+  $('#view-editor').addEventListener('change',e=>{if(e.target.matches(editFields))markEditorDirty();});
+  $('#save-timeline').addEventListener('click',saveTimeline);$('#render-short').addEventListener('click',async()=>{const id=await saveTimeline();if(id)await startRender(id);});$('#hook-text').addEventListener('input',e=>$('#hook-counter').textContent=`${e.target.value.length} / 100`);
   $('#duration-select').addEventListener('change',e=>{const id=$('#editor-project').value;const p=state.projects.find(x=>x.id===id);if(p&&Number(e.target.value)!==p.target_duration)toast('Target duration comes from project settings. Create a new project to change it.','error');e.target.value=String(p?.target_duration||30);});
   $('#reject-export').addEventListener('click',()=>decision('rejected'));$('#approve-export').addEventListener('click',()=>decision('approved'));
   $('#help-button').addEventListener('click',()=>toast('Put authorised local footage in workspace/inbox. Create a project, scan, record rights, build a timeline, render and review.'));
   $('#phone-tilt').addEventListener('pointermove',e=>{const r=e.currentTarget.getBoundingClientRect();const x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;e.currentTarget.style.transform=`rotateY(${-13+x*16}deg) rotateX(${3-y*10}deg) rotateZ(${-3+x*2}deg)`;});$('#phone-tilt').addEventListener('pointerleave',e=>e.currentTarget.style.transform='rotateY(-13deg) rotateX(3deg) rotateZ(-3deg)');
   $$('.thumb').forEach(t=>t.addEventListener('click',()=>{$$('.thumb').forEach(b=>b.classList.toggle('active',b===t));const scene=t.dataset.scene;const screen=$('#phone-screen');screen.classList.remove('flip-transition');void screen.offsetWidth;screen.classList.add('flip-transition');screen.style.background=scene==='dusk'?'radial-gradient(ellipse at 51% 34%,#edc89188,transparent 34%),radial-gradient(ellipse at 60% 85%,#b9566477,transparent 38%),linear-gradient(160deg,#31354b,#8e5963 52%,#211b2d)':scene==='ember'?'radial-gradient(ellipse at 51% 34%,#ffd57a99,transparent 34%),radial-gradient(ellipse at 60% 85%,#bd423d88,transparent 38%),linear-gradient(160deg,#442a3b,#9a493e 52%,#201621)':'';$('#scene-caption').innerHTML=scene==='dusk'?'POV: the sun<br>sets on the old way.':scene==='ember'?'POV: you chose<br>to start again.':'POV: you chose<br>the harder path.';}));
   const glow=document.createElement('div');glow.className='cursor-glow';document.body.append(glow);window.addEventListener('pointermove',e=>{glow.style.left=`${e.clientX}px`;glow.style.top=`${e.clientY}px`;const card=e.target.closest('.reveal,.project-card,.preview-panel,.workflow-panel');if(card){const r=card.getBoundingClientRect();card.style.setProperty('--mx',`${e.clientX-r.left}px`);card.style.setProperty('--my',`${e.clientY-r.top}px`);}});
+  setEditorReady(false);
   if(location.hash.slice(1)&&views.includes(location.hash.slice(1)))setView(location.hash.slice(1));
   refresh().then(()=>{if(state.activeView==='review')prepareReview();else if(state.activeView==='editor')prepareEditor();else if(state.activeView==='assets')renderAssets();}).catch(e=>toast(`Studio could not load: ${e.message}`,'error'));
 })();

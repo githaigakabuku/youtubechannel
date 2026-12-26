@@ -49,6 +49,134 @@ impl Drop for TempArtifacts {
     }
 }
 
+// Decode a small amount before the desired source start, then trim in the
+// filter graph. Input seeks can land between frames; every clip is still
+// explicitly trimmed and rebased rather than letting concat inherit source PTS.
+fn source_seek(source_in: f64) -> f64 {
+    (source_in.floor() - 2.0).max(0.0)
+}
+
+// Conservative display-width estimates rather than byte lengths. In particular,
+// a CJK glyph or a long unbroken token must not run off the 1080px canvas.
+fn glyph_em(c: char) -> f64 {
+    match c {
+        ' ' => 0.40,
+        'm' | 'w' | 'M' | 'W' | '@' => 1.05,
+        c if c.is_ascii_uppercase() => 0.9,
+        c if c.is_ascii_alphanumeric() => 0.7,
+        c if c.is_ascii_punctuation() => 0.65,
+        _ => 1.15,
+    }
+}
+
+fn text_width(text: &str) -> f64 {
+    text.chars().map(glyph_em).sum()
+}
+
+fn wrap_text(text: &str, font_size: u32) -> Vec<String> {
+    // A narrower maximum than the usable safe area leaves room for font
+    // metrics, text borders, and the right-hand Shorts controls.
+    let max_width = 740.0 / f64::from(font_size);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut width = 0.0;
+    for word in text.split_whitespace() {
+        let word_width = text_width(word);
+        if !line.is_empty() && width + glyph_em(' ') + word_width > max_width {
+            lines.push(std::mem::take(&mut line));
+            width = 0.0;
+        }
+        if !line.is_empty() {
+            line.push(' ');
+            width += glyph_em(' ');
+        }
+        // Even URLs, CJK text without spaces and other unbroken tokens wrap.
+        for c in word.chars() {
+            let w = glyph_em(c);
+            if !line.is_empty() && width + w > max_width {
+                lines.push(std::mem::take(&mut line));
+                width = 0.0;
+            }
+            line.push(c);
+            width += w;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn fit_text(text: &str, preferred_size: u32, min_size: u32) -> (u32, Vec<String>) {
+    let mut size = preferred_size;
+    loop {
+        let lines = wrap_text(text, size);
+        if lines.len() <= 3 || size <= min_size {
+            return (size, lines);
+        }
+        size = size.saturating_sub(4).max(min_size);
+    }
+}
+
+#[derive(Debug)]
+struct CaptionPage {
+    start: f64,
+    end: f64,
+    text: String,
+    font_size: u32,
+}
+
+fn caption_pages(t: &Timeline) -> Vec<CaptionPage> {
+    let mut sorted = t.captions.clone();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+
+    // Preserve words in simultaneous cues, but never draw two independently
+    // positioned captions at once. A newer cue supersedes an older one.
+    let mut cues: Vec<crate::Caption> = Vec::new();
+    for cue in sorted {
+        if let Some(last) = cues.last_mut() {
+            if last.start == cue.start {
+                if last.text != cue.text {
+                    last.text.push(' ');
+                    last.text.push_str(&cue.text);
+                }
+                last.end = last.end.max(cue.end);
+                continue;
+            }
+        }
+        cues.push(cue);
+    }
+
+    let mut pages = Vec::new();
+    for (i, cue) in cues.iter().enumerate() {
+        let end = cues
+            .get(i + 1)
+            .map_or(cue.end, |next| cue.end.min(next.start));
+        if end <= cue.start {
+            continue;
+        }
+        let size = t.style.caption_size;
+        let (font_size, lines) = fit_text(&cue.text, size, (size * 3 / 4).max(32));
+        let chunks: Vec<&[String]> = lines.chunks(3).collect();
+        let page_count = chunks.len();
+        for (page_i, chunk) in chunks.into_iter().enumerate() {
+            let start = cue.start + (end - cue.start) * page_i as f64 / page_count as f64;
+            let page_end = if page_i + 1 == page_count {
+                end
+            } else {
+                cue.start + (end - cue.start) * (page_i + 1) as f64 / page_count as f64
+            };
+            pages.push(CaptionPage {
+                start,
+                end: page_end,
+                text: chunk.join("\n"),
+                font_size,
+            });
+        }
+    }
+    pages
+}
+
 pub(crate) fn render_to_file(
     s: &AppState,
     p: &Project,
@@ -104,11 +232,13 @@ pub(crate) fn render_to_file(
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
     for (path, seg, _) in &sources {
+        let seek = source_seek(seg.source_in);
+        let duration = (seg.timeline_end - seg.timeline_start).min(seg.source_out - seg.source_in);
         cmd.args([
             "-ss",
-            &format!("{:.3}", seg.source_in),
+            &format!("{seek:.6}"),
             "-t",
-            &format!("{:.3}", seg.source_out - seg.source_in),
+            &format!("{:.6}", seg.source_in - seek + duration + 0.10),
             "-i",
         ])
         .arg(path);
@@ -121,41 +251,48 @@ pub(crate) fn render_to_file(
     let mut concat_inputs = String::new();
     for (idx, (_, seg, has_audio)) in sources.iter().enumerate() {
         let dur = seg.timeline_end - seg.timeline_start;
-        filters.push(format!("[{idx}:v:0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,trim=duration={dur:.3},setpts=PTS-STARTPTS[v{idx}]"));
+        let start = seg.source_in - source_seek(seg.source_in);
+        let source_dur = (seg.source_out - seg.source_in).min(dur);
+        filters.push(format!("[{idx}:v:0]setpts=PTS-STARTPTS,trim=start={start:.6}:duration={source_dur:.6},setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=duration={dur:.6},setpts=PTS-STARTPTS[clip_v{idx}]"));
         if *has_audio {
             filters.push(format!(
-                "[{idx}:a:0]aresample=48000,atrim=duration={dur:.3},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.06,afade=t=out:st={:.3}:d=0.06[a{idx}]",(dur-0.06).max(0.0)
+                "[{idx}:a:0]asetpts=PTS-STARTPTS,atrim=start={start:.6}:duration={source_dur:.6},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,apad=pad_dur={dur:.6},atrim=duration={dur:.6},afade=t=in:st=0:d=0.06,afade=t=out:st={:.6}:d=0.06[clip_a{idx}]",(dur-0.06).max(0.0)
             ));
         } else {
             filters.push(format!(
-                "anullsrc=r=48000:cl=stereo,atrim=duration={dur:.3}[a{idx}]"
+                "anullsrc=r=48000:cl=stereo,atrim=duration={dur:.6},asetpts=PTS-STARTPTS[clip_a{idx}]"
             ));
         }
-        concat_inputs.push_str(&format!("[v{idx}][a{idx}]"));
+        concat_inputs.push_str(&format!("[clip_v{idx}][clip_a{idx}]"));
     }
     filters.push(format!(
         "{concat_inputs}concat=n={video_count}:v=1:a=1[vcat][acat]"
     ));
+
     let hookfile = s
         .workspace("temp")
         .join(format!("{}-hook.txt", Uuid::new_v4()));
-    fs::write(&hookfile, &t.hook)?;
-    let mut vf=format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=white:fontsize=76:line_spacing=10:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y=h*0.30:enable='between(t,0,3)'[v0]",escape_filter_path(&hookfile));
-    let mut prior = "v0".to_string();
+    let (hook_size, hook_lines) = fit_text(&t.hook, 76, 32);
+    temp_artifacts.0.push(hookfile.clone());
+    fs::write(&hookfile, hook_lines.join("\n"))?;
+    // The hook occupies its own top zone; captions stay in their respective
+    // safe zones, above the bottom controls and clear of the right-side UI.
+    filters.push(format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=white:fontsize={hook_size}:line_spacing=10:borderw=4:bordercolor=black@0.85:x=max(80\\,(w-100-text_w)/2):y=max(100\\,h*0.15-text_h/2):enable='gte(t,0)*lt(t,3)'[overlay_hook]",escape_filter_path(&hookfile)));
+    let mut prior = "overlay_hook".to_string();
     let caption_color = format!("0x{}", &t.style.caption_color[1..]);
     let caption_y = match t.style.caption_position.as_str() {
-        "upper" => "h*0.38",
-        "center" => "h*0.52",
-        _ => "h*0.68",
+        "upper" => "h*0.39-text_h/2",
+        "center" => "h*0.53-text_h/2",
+        _ => "h*0.68-text_h/2",
     };
-    for (i, cap) in t.captions.iter().enumerate() {
+    for (i, cap) in caption_pages(t).iter().enumerate() {
         let file = s
             .workspace("temp")
             .join(format!("{}-caption-{i}.txt", Uuid::new_v4()));
-        fs::write(&file, &cap.text)?;
         temp_artifacts.0.push(file.clone());
-        let next = format!("v{}", i + 1);
-        vf.push_str(&format!(";[{prior}]drawtext=textfile='{}':expansion=none:fontcolor={caption_color}:fontsize={}:line_spacing=8:borderw=3:bordercolor=black@0.9:box=1:boxcolor=black@0.34:boxborderw=16:x=(w-text_w)/2:y={caption_y}:enable='between(t,{:.3},{:.3})'[{next}]",escape_filter_path(&file),t.style.caption_size,cap.start,cap.end));
+        fs::write(&file, &cap.text)?;
+        let next = format!("overlay_caption{i}");
+        filters.push(format!("[{prior}]drawtext=textfile='{}':expansion=none:fontcolor={caption_color}:fontsize={}:line_spacing=10:borderw=3:bordercolor=black@0.9:box=1:boxcolor=black@0.48:boxborderw=16:x=max(80\\,(w-100-text_w)/2):y={caption_y}:enable='gte(t,{:.6})*lt(t,{:.6})'[{next}]",escape_filter_path(&file),cap.font_size,cap.start,cap.end));
         prior = next;
     }
     let final_v = prior;
@@ -168,7 +305,6 @@ pub(crate) fn render_to_file(
     } else {
         filters.push("[acat]anull[aout]".into());
     }
-    filters.push(vf);
     let mut graph = filters.join(";");
     graph.push(';');
     graph.push_str(&format!("[{final_v}]null[vfinal]"));
