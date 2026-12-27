@@ -5,6 +5,7 @@ Uses FFmpeg + FFprobe and offline Flite or an explicitly installed Piper model.
 No web downloads, paid calls, stock assets, music, approval or publishing.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -17,6 +18,12 @@ import textwrap
 import wave
 
 from produce_episode import YouCash, ProductionError, safe_id, required_text
+from documentary_rhythm import rhythm_filters, validate_rhythm
+from package_export import package_export
+
+# The v1 producer's exact revision is retained for speech cache compatibility.
+# Bump this explicit audio revision if the speech synthesis/chunking changes.
+AUDIO_REVISION = "632bff7ac8aa36a4a6990a4310764542e87f97278a31951cd0c28d137681a786"
 
 
 def run(args, cwd=None):
@@ -86,15 +93,27 @@ def speech_chunks(text, max_chars=160):
     return chunks
 
 
+def wav_seconds(path):
+    """Fast, validated local PCM duration; retain FFprobe's 6-decimal precision."""
+    with wave.open(str(path),"rb") as wav:
+        frames=wav.getnframes()
+        if frames<=0 or wav.getframerate()<=0:
+            raise ValueError("Empty speech WAV")
+        wav.setpos(frames-1)
+        if len(wav.readframes(1))!=wav.getnchannels()*wav.getsampwidth():
+            raise ValueError("Truncated speech WAV")
+        return round(frames/wav.getframerate(),6)
+
+
 def voice_wav(text, directory, backend, model):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "speech.wav"
     # Cache directory key includes narration, backend, model and producer code.
     if path.exists():
         try:
-            if duration(path) > 0:
+            if wav_seconds(path) > 0:
                 return path
-        except (ProductionError, ValueError):
+        except (OSError, EOFError, ValueError, wave.Error):
             pass
     (directory / "speech.txt").write_text(text, encoding="utf-8")
     tmp = directory / "speech-tmp.wav"
@@ -107,7 +126,7 @@ def voice_wav(text, directory, backend, model):
     else:
         run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
              "flite=textfile=speech.txt:voice=slt", "-ar", "16000", "-ac", "1", "speech-tmp.wav"], directory)
-    if duration(tmp) <= 0:
+    if wav_seconds(tmp) <= 0:
         raise ProductionError("Speech synthesis produced no audio")
     tmp.replace(path)
     return path
@@ -122,7 +141,7 @@ def make_scene_audio(scene, cache, backend, model, signature):
     offset = 0.0
     for index, chunk in enumerate(speech_chunks(scene["narration"])):
         path = voice_wav(chunk, directory / f"cue-{index:03}", backend, model)
-        seconds = duration(path)
+        seconds = wav_seconds(path)
         cues.append({"text": chunk, "start": offset, "end": offset + seconds})
         offset += seconds
         files.append(path)
@@ -162,10 +181,12 @@ def allocate_seconds(lengths, target):
     return times
 
 
-def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps, signature):
+def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps, signature,
+                *, visual_mode="static", offset=0, cues=(), beat=3, loop=20):
     directory.mkdir(parents=True, exist_ok=True)
     out = directory / "scene.mp4"
-    key = fingerprint([signature, scene, index, total, seconds, fps, file_sha(audio)])
+    key = fingerprint([signature, scene, index, total, seconds, raw_seconds, fps, file_sha(audio),
+                       visual_mode, offset, cues, beat, loop])
     marker = directory / "scene.json"
     if out.exists() and marker.exists():
         try:
@@ -174,35 +195,45 @@ def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps
                 return out
         except (OSError, ValueError, ProductionError):
             pass
-    # Original vector-like documentary title cards, no downloaded visuals.
-    for name, content in {
-        "chapter": f"REAL QUESTIONS KENYA  /  {scene['chapter'].upper()}",
-        "heading": textwrap.fill(scene["heading"], 28),
-        "takeaway": textwrap.fill(scene["takeaway"], 47),
-        "counter": f"STORY {index + 1:02} / {total:02}",
-    }.items():
-        (directory / f"{name}.txt").write_text(content, encoding="utf-8")
-    accent = "0xF0B35E" if index % 2 == 0 else "0x70C9B4"
-    filters = (
-        f"drawbox=x=0:y=0:w=1280:h=12:color={accent}:t=fill,"
-        "drawbox=x=58:y=88:w=1164:h=2:color=0x415061:t=fill,"
-        f"drawbox=x=58:y=145:w=12:h=285:color={accent}:t=fill,"
-        "drawtext=textfile=chapter.txt:expansion=none:fontsize=24:fontcolor=0xB4C7D5:x=58:y=42,"
-        "drawtext=textfile=heading.txt:expansion=none:fontsize=59:fontcolor=white:x=106:y=152:line_spacing=11,"
-        "drawtext=textfile=takeaway.txt:expansion=none:fontsize=30:fontcolor=0xCFDBE4:x=106:y=445:line_spacing=9,"
-        f"drawbox=x=58:y=659:w=1164:h=5:color=0x415061:t=fill,"
-        f"drawbox=x=58:y=659:w={round(1164*(index+1)/total)}:h=5:color={accent}:t=fill,"
-        "drawtext=textfile=counter.txt:expansion=none:fontsize=18:fontcolor=0xB4C7D5:x=58:y=680"
-    )
-    # A static graphic only needs rendering once. FFmpeg then repeats the frame
-    # at the chosen video rate, saving expensive per-frame drawing.
-    run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
-         "color=c=0x111F2C:s=1280x720:r=1", "-vf", filters,
-         "-frames:v", "1", "-threads", "1", "card.png"], directory)
+    if visual_mode == "rhythm":
+        graph = rhythm_filters(scene,index,total,directory,offset,seconds,raw_seconds,cues,beat,loop)
+        # Keep per-second source graphics cheap. The standard frame rate is
+        # applied after layout changes and popups; no timing edits to audio.
+        (directory / "rhythm.ffgraph").write_text(graph + f",fps={fps},format=yuv420p",encoding="utf-8")
+        video_input = ["-f", "lavfi", "-i", "color=c=0x111F2C:s=1280x720:r=1"]
+        video_filter = ["-filter_script:v", "rhythm.ffgraph"]
+    else:
+        # Original vector-like documentary title cards, no downloaded visuals.
+        for name, content in {
+            "chapter": f"REAL QUESTIONS KENYA  /  {scene['chapter'].upper()}",
+            "heading": textwrap.fill(scene["heading"], 28),
+            "takeaway": textwrap.fill(scene["takeaway"], 47),
+            "counter": f"STORY {index + 1:02} / {total:02}",
+        }.items():
+            (directory / f"{name}.txt").write_text(content, encoding="utf-8")
+        accent = "0xF0B35E" if index % 2 == 0 else "0x70C9B4"
+        filters = (
+            f"drawbox=x=0:y=0:w=1280:h=12:color={accent}:t=fill,"
+            "drawbox=x=58:y=88:w=1164:h=2:color=0x415061:t=fill,"
+            f"drawbox=x=58:y=145:w=12:h=285:color={accent}:t=fill,"
+            "drawtext=textfile=chapter.txt:expansion=none:fontsize=24:fontcolor=0xB4C7D5:x=58:y=42,"
+            "drawtext=textfile=heading.txt:expansion=none:fontsize=59:fontcolor=white:x=106:y=152:line_spacing=11,"
+            "drawtext=textfile=takeaway.txt:expansion=none:fontsize=30:fontcolor=0xCFDBE4:x=106:y=445:line_spacing=9,"
+            f"drawbox=x=58:y=659:w=1164:h=5:color=0x415061:t=fill,"
+            f"drawbox=x=58:y=659:w={round(1164*(index+1)/total)}:h=5:color={accent}:t=fill,"
+            "drawtext=textfile=counter.txt:expansion=none:fontsize=18:fontcolor=0xB4C7D5:x=58:y=680"
+        )
+        # A static graphic only needs rendering once. FFmpeg then repeats the frame
+        # at the chosen video rate, saving expensive per-frame drawing.
+        run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+             "color=c=0x111F2C:s=1280x720:r=1", "-vf", filters,
+             "-frames:v", "1", "-threads", "1", "card.png"], directory)
+        video_input = ["-loop", "1", "-framerate", "1", "-i", "card.png"]
+        video_filter = ["-vf", f"fps={fps},format=yuv420p"]
     tempo = raw_seconds / seconds
     temporary = directory / "scene-tmp.mp4"
-    run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-loop", "1", "-framerate", "1",
-         "-i", "card.png", "-i", str(audio), "-vf", f"fps={fps},format=yuv420p",
+    run(["ffmpeg", "-nostdin", "-v", "error", "-y", *video_input,
+         "-i", str(audio), "-filter_threads", "1", *video_filter,
          "-af", f"atempo={tempo:.9f},aresample=48000,apad,atrim=duration={seconds}",
          "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
          "-crf", "23", "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart",
@@ -250,10 +281,22 @@ def main(argv=None):
     parser.add_argument("--fps", choices=[1, 24, 30], type=int, default=24,
                         help="1 = fast editable storyboard draft; 24/30 = regular video")
     parser.add_argument("--preview-scenes", type=int, default=0)
+    parser.add_argument("--visual-mode", choices=["rhythm","static"], default="rhythm")
+    parser.add_argument("--workers",type=int,default=1,help="Parallel scene encoders (1–4); keep low on small laptops")
+    parser.add_argument("--visual-beat",type=int,default=3,help="Seconds between focus changes (default 3)")
+    parser.add_argument("--visual-loop",type=int,default=20,help="Seconds between layout changes (default 20)")
+    parser.add_argument("--zip", action="store_true", help="Package even small exports; large exports are packaged automatically")
+    parser.add_argument("--no-zip", action="store_true", help="Do not create a transfer archive")
+    parser.add_argument("--zip-part-mib", type=int, default=0, help="Optional independent split ZIPs of this size (MiB)")
     parser.add_argument("--register", action="store_true", help="Register draft in existing YouCash (rights remain unresolved)")
     parser.add_argument("--port", type=int, default=3000)
     args = parser.parse_args(argv)
     plan = read_plan(args.plan)
+    validate_rhythm(args.visual_beat,args.visual_loop)
+    if not 1<=args.workers<=4:
+        raise ProductionError("Choose 1–4 scene workers")
+    if args.zip and args.no_zip or args.no_zip and args.zip_part_mib or not 0 <= args.zip_part_mib <= 512:
+        raise ProductionError("Choose a valid ZIP policy; part size 1–512 MiB or 0")
     if args.preview_scenes < 0:
         raise ProductionError("--preview-scenes must be nonnegative")
     scenes = plan["scenes"][:args.preview_scenes] if args.preview_scenes else plan["scenes"]
@@ -262,9 +305,10 @@ def main(argv=None):
         if not shutil.which("piper") or not model or not model.is_file():
             raise ProductionError("Install Piper and supply a licensed local --piper-model")
     model_config = Path(str(model)+".json") if model else None
-    signature = [file_sha(Path(__file__)), run(["ffmpeg", "-version"]).splitlines()[0], args.voice,
+    audio_signature = [AUDIO_REVISION, run(["ffmpeg", "-version"]).splitlines()[0], args.voice,
                  file_sha(model) if args.voice == "piper" else None,
                  file_sha(model_config) if model_config and model_config.is_file() else None]
+    visual_signature = [file_sha(Path(__file__)),file_sha(Path(__file__).with_name("documentary_rhythm.py")),audio_signature]
     root = args.output_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     cache = root / ".chapters"
@@ -272,7 +316,7 @@ def main(argv=None):
     sounds, subtitle_lists, lengths = [], [], []
     for i, scene in enumerate(scenes):
         print(f"Speech {i+1}/{len(scenes)}: {scene['heading']}", flush=True)
-        sound, cues, length = make_scene_audio(scene, cache, args.voice, model, signature)
+        sound, cues, length = make_scene_audio(scene, cache, args.voice, model, audio_signature)
         sounds.append(sound)
         subtitle_lists.append(cues)
         lengths.append(length)
@@ -280,20 +324,32 @@ def main(argv=None):
     if not 20 <= target <= 3600:
         raise ProductionError("Preview duration is outside 20–3600s")
     times = allocate_seconds(lengths, target)
-    captions, files, chapter_starts = [], [], []
+    captions, chapter_starts, tasks = [], [], []
     offset = 0
     for i, (scene, audio, raw, seconds, cues) in enumerate(zip(scenes, sounds, lengths, times, subtitle_lists)):
-        print(f"Scene {i+1}/{len(scenes)} ({seconds}s)", flush=True)
         if not chapter_starts or chapter_starts[-1]["chapter"] != scene["chapter"]:
             chapter_starts.append({"chapter": scene["chapter"], "start_seconds": offset})
-        directory = cache / f"video-{fingerprint([scene, i, len(scenes), seconds, args.fps, signature])}"
-        files.append(scene_video(scene, i, len(scenes), audio, seconds, raw, directory, args.fps, signature))
+        directory = cache / f"video-{fingerprint([scene,i,len(scenes),seconds,args.fps,visual_signature,args.visual_mode,offset,args.visual_beat,args.visual_loop])}"
+        tasks.append((i,scene,audio,raw,seconds,cues,directory,offset))
         for cue in cues:
             start = round(offset + cue["start"] / raw * seconds, 3)
             end = round(min(offset + seconds, offset + cue["end"] / raw * seconds), 3)
             if end > start:
                 captions.append({"text":cue["text"], "start":start, "end":end})
         offset += seconds
+
+    def render_task(task):
+        i,scene,audio,raw,seconds,cues,directory,offset=task
+        print(f"Scene {i+1}/{len(scenes)} ({seconds}s)",flush=True)
+        return scene_video(scene,i,len(scenes),audio,seconds,raw,directory,args.fps,visual_signature,
+                           visual_mode=args.visual_mode,offset=offset,cues=cues,beat=args.visual_beat,loop=args.visual_loop)
+
+    # map preserves chronological order even when jobs finish out of order.
+    if args.workers==1:
+        files=[render_task(task) for task in tasks]
+    else:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            files=list(pool.map(render_task,tasks))
     # All paths below cache are internally generated portable names. Relative
     # concat paths allow strict FFmpeg safe mode even in spaces-containing roots.
     listing = root / "chapters.txt"
@@ -310,6 +366,8 @@ def main(argv=None):
         for i,c in enumerate(captions, 1))+"\n", encoding="utf-8")
     report = {"title": plan["title"], "duration_seconds":target, "source":str(master),
               "sha256":file_sha(master), "voice":args.voice, "fps":args.fps,
+              "visual_mode":args.visual_mode,"visual_beat_seconds":args.visual_beat,
+              "visual_loop_seconds":args.visual_loop,
               "natural_speech_seconds":sum(lengths), "chapters":chapter_starts,
               "caption_file":str(master.with_suffix(".srt")), "sources":plan.get("sources", []),
               "status":"draft_requires_rights_and_editorial_review"}
@@ -317,6 +375,11 @@ def main(argv=None):
     if args.register:
         report["project_id"] = register_master(plan, master, captions, target, args.port)
         atomic_json(root / "manifest.json", report)
+    if not args.no_zip and (args.zip or args.zip_part_mib or master.stat().st_size >= 20*1024*1024):
+        paths=package_export(master,[master.with_suffix(".srt"),args.plan.resolve(),root/"manifest.json"],
+                             root/(master.stem+"-transfer.zip"),args.zip_part_mib)
+        report["transfer_archives"]=[str(p) for p in paths]
+        atomic_json(root/"manifest.json",report)
     print(json.dumps(report, indent=2))
 
 
