@@ -16,12 +16,13 @@ import urllib.request
 import uuid
 
 from documentary_rhythm import validate_rhythm
+from thumbnail import render_set, concepts, import_art, select
 from produce_documentary import read_plan, atomic_json, register_master, file_sha
 from produce_episode import ProductionError, read_srt
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-ACTIONS = {"research", "generate", "preview", "render", "register"}
+ACTIONS = {"research", "generate", "preview", "render", "register", "thumbnails"}
 LIMIT = 1024 * 1024
 
 
@@ -108,6 +109,10 @@ def current(path, detail=True):
     if detail:
         state["plan"] = load(path / "plan.json")
         state["research"] = load(path / "research.json", [])
+        state["thumbnail_artwork"] = (path / "thumbnail-art.jpg").is_file()
+        thumbs = state.get("thumbnail_set")
+        if thumbs and thumbs.get("selected"):
+            state["selected_thumbnail_path"] = str(path / "thumbnails" / thumbs["version"] / f"thumbnail-{thumbs['selected']}.jpg")
         log = path / "worker.log"
         if log.is_file():
             with log.open("rb") as f:
@@ -127,7 +132,7 @@ def save(path, state):
 
 
 def invalidate(state):
-    state.update(plan_approved=False, preview_ready=False, render_ready=False)
+    state.update(plan_approved=False, preview_ready=False, render_ready=False, thumbnail_set=None, thumbnail_text=None, thumbnail_error=None)
 
 
 def validate_plan(path, value, target):
@@ -273,6 +278,17 @@ def render(path, state, preview):
         cmd += ["--preview-scenes", "1"]
     subprocess.run(cmd, check=True)
     state["preview_ready" if preview else "render_ready"] = True
+    if not preview and not state.get("thumbnail_set"):
+        try:
+            make_thumbnails(path, state)
+        except Exception as exc:
+            state["thumbnail_error"] = str(exc)[:1000]
+            print("Master saved; thumbnail rendering needs retry:", exc, flush=True)
+
+
+def make_thumbnails(path, state):
+    state["thumbnail_set"] = render_set(path, read_plan(path / "plan.json"), state.get("thumbnail_text"))
+    state["thumbnail_error"] = None
 
 
 def register(path, state):
@@ -299,6 +315,8 @@ def worker(root, ident, action, query):
             render(path, state, action == "preview")
         elif action == "register":
             register(path, state)
+        elif action == "thumbnails":
+            make_thumbnails(path, state)
         state["job"] = {"action": action, "status": "completed"}
     except BaseException as exc:
         if isinstance(exc, subprocess.CalledProcessError):
@@ -311,9 +329,9 @@ def worker(root, ident, action, query):
 
 
 def start(root, path, state, action, data, lock):
-    if state.get("project_id"):
+    if state.get("project_id") and action != "thumbnails":
         fail("Already registered in the studio. Review there; create a new brief for a new version.")
-    if action in ("preview", "render", "register") and not (path / "plan.json").is_file():
+    if action in ("preview", "render", "register", "thumbnails") and not (path / "plan.json").is_file():
         fail("Save an original episode plan first")
     if action == "render" and not state.get("plan_approved"):
         fail("Approve the exact episode plan before starting a full render")
@@ -325,6 +343,8 @@ def start(root, path, state, action, data, lock):
         if state.get("registration_attempted"):
             fail("A prior registration may have created a partial studio project. Check Projects manually before making a new brief.")
     query = text(data.get("query", ""), "Search query", 500) if action == "research" else ""
+    if action == "thumbnails":
+        state["thumbnail_text"] = concepts(read_plan(path / "plan.json"), data.get("texts"))
     with take_lock(root / ".worker.lock") as global_lock:
         state["job"] = {"action": action, "status": "running"}
         if action == "register":
@@ -374,7 +394,7 @@ def dispatch(root, action, ident, data):
         state = load(path / "director.json")
         if state.get("job", {}).get("status") == "running":
             state["job"]["status"] = "interrupted"
-        if state.get("project_id"):
+        if state.get("project_id") and action not in ("thumbnails", "select_thumbnail", "import_thumbnail_art", "clear_thumbnail_art"):
             fail("This director brief has been registered; use its studio project.")
         if action == "save":
             b = brief(data)
@@ -399,6 +419,17 @@ def dispatch(root, action, ident, data):
             validate_plan(path, load(path / "plan.json"), state["brief"]["target_seconds"])
             state["plan_approved"] = True
             save(path, state)
+        elif action == "select_thumbnail":
+            select(path, state, data.get("slot"), data.get("version"))
+            save(path, state)
+        elif action == "import_thumbnail_art":
+            import_art(path, data)
+            state.update(thumbnail_set=None, thumbnail_error=None)
+            save(path, state)
+        elif action == "clear_thumbnail_art":
+            (path / "thumbnail-art.jpg").unlink(missing_ok=True)
+            state.update(thumbnail_set=None, thumbnail_error=None)
+            save(path, state)
         elif action in ACTIONS:
             start(root, path, state, action, data, lock)
         else:
@@ -409,7 +440,7 @@ def dispatch(root, action, ident, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["list", "create", "get", "save", "save_plan", "approve_plan",
-                                         "worker", *sorted(ACTIONS)])
+                                         "worker", "select_thumbnail", "import_thumbnail_art", "clear_thumbnail_art", *sorted(ACTIONS)])
     parser.add_argument("--id")
     parser.add_argument("--task", choices=sorted(ACTIONS))
     parser.add_argument("--query", default="")

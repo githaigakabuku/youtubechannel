@@ -18,6 +18,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/director/{id}", get(detail))
         .route("/api/director/{id}/{action}", post(action))
         .route("/api/director/{id}/media/{kind}", get(media))
+        .route("/api/director/{id}/thumb/{version}/{slot}", get(thumbnail))
         .layer(DefaultBodyLimit::max(1024 * 1024))
 }
 
@@ -76,6 +77,10 @@ async fn action(State(s): State<AppState>, Path((id, action)): Path<(String, Str
         "preview" => "preview",
         "render" => "render",
         "register" => "register",
+        "thumbnails" => "thumbnails",
+        "select_thumbnail" => "select_thumbnail",
+        "import_thumbnail_art" => "import_thumbnail_art",
+        "clear_thumbnail_art" => "clear_thumbnail_art",
         _ => return Err(ApiError::bad("Unknown director action"))
     };
     run(s, fixed, Some(id), input).await
@@ -117,4 +122,32 @@ async fn media(State(s): State<AppState>, Path((id, kind)): Path<(String, String
         return Err(ApiError::bad("Media file is outside its director folder"));
     }
     crate::analysis::stream_media(file, headers).await
+}
+
+// Only the current generated set is served; never expose caller-supplied paths.
+async fn thumbnail(State(s): State<AppState>, Path((id, version, slot)): Path<(String, String, u8)>)
+    -> Result<Response, ApiError>
+{
+    validate_id(&id)?;
+    validate_id(&version)?;
+    if !(1..=3).contains(&slot) { return Err(ApiError::bad("Invalid thumbnail slot")); }
+    let root = root(&s)?;
+    let dir = root.join(&id);
+    if fs::symlink_metadata(&dir)?.file_type().is_symlink() || dir.canonicalize()?.parent() != Some(root.as_path()) {
+        return Err(ApiError::bad("Invalid director directory"));
+    }
+    let dir = dir.canonicalize()?;
+    let metadata: Value = serde_json::from_slice(&fs::read(dir.join("director.json"))?)
+        .map_err(|_| ApiError::bad("Invalid director metadata"))?;
+    if metadata.pointer("/thumbnail_set/version").and_then(Value::as_str) != Some(version.as_str()) {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Thumbnail set changed. Reload Director."));
+    }
+    let file = dir.join("thumbnails").join(version).join(format!("thumbnail-{slot}.jpg")).canonicalize()?;
+    if !file.starts_with(&dir) || !file.is_file() || fs::metadata(&file)?.len() > 2 * 1024 * 1024 {
+        return Err(ApiError::bad("Invalid thumbnail image"));
+    }
+    let bytes = tokio::fs::read(file).await?;
+    Ok(Response::builder().header("content-type","image/jpeg")
+        .header("cache-control","no-store").body(axum::body::Body::from(bytes))
+        .map_err(|e| ApiError::internal(e.to_string()))?)
 }

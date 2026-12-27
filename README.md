@@ -359,3 +359,26 @@ Official guidance:
 - https://support.google.com/youtube/answer/1311392
 - https://support.google.com/youtube/answer/1270709
 - https://support.google.com/youtube/answer/10383400
+
+### Thumbnail Studio
+
+Director now renders three 3840 × 2160 landscape JPEG covers automatically
+after each completed documentary (or earlier with **Generate three thumbnails**).
+Title-led, question-led and story-led compositions use the episode plan by
+default. Edit any of the three text fields and regenerate. Import your own
+commercially cleared artwork from JPEG, PNG or WebP; without artwork the
+engine uses original typographic graphics. Rendering is local FFmpeg, not an
+external generative-image service. No additional model, API fee or download.
+
+Select a cover after reviewing all three. The chosen file is recorded beside
+the project under `thumbnails/<version>/thumbnail-N.jpg`; Director displays
+its absolute path for uploading in YouTube Studio. Selecting a cover is not a
+publish action. The current publisher still uploads video only; apply the
+chosen thumbnail manually. Changing the underlying brief, episode plan or
+artwork invalidates the old selection. Existing rendered Director projects can
+generate a new set without rerendering the documentary. A thumbnail error
+does not discard a completed master.
+
+The default documentary branding and assistant brief now use **Real Questions**
+without a country suffix. Existing local renders and authored stories about
+specific regions are preserved; render again if you want updated branding.

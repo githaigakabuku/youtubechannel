@@ -85,6 +85,23 @@
             <div class="director-inline"><button class="secondary-button" id="director-save-plan">Save plan</button><button class="secondary-button" id="director-approve">Approve exact plan</button></div>
           </section>
           <section class="panel glass">
+            <h2>Thumbnail studio</h2>
+            <p class="muted">Three original layouts per documentary. Edit the cover text or import artwork you have rights to use. Empty text uses the episode plan.</p>
+            <div class="director-inline">
+              <label class="secondary-button director-upload">Import artwork<input type="file" id="director-thumb-art" accept="image/jpeg,image/png,image/webp"></label>
+              <button class="secondary-button" id="director-thumb-clear">Remove artwork</button>
+              <span id="director-thumb-art-status" class="muted"></span>
+            </div>
+            <div class="director-settings director-thumb-inputs">
+              <label>Title-led<input id="director-thumb-text-1" maxlength="120" placeholder="Episode title"></label>
+              <label>Question-led<input id="director-thumb-text-2" maxlength="120" placeholder="Episode hook"></label>
+              <label>Story-led<input id="director-thumb-text-3" maxlength="120" placeholder="Opening scene"></label>
+            </div>
+            <button class="create-button" id="director-thumb-render">Generate three thumbnails</button>
+            <div id="director-thumb-grid" class="director-thumb-grid"></div>
+            <p id="director-thumb-status" class="muted" role="status"></p>
+          </section>
+          <section class="panel glass">
             <h2>Produce &amp; review</h2>
             <div class="director-inline"><button class="secondary-button" id="director-preview">Render first scene</button><button class="create-button" id="director-render">Render full documentary</button></div>
             <p id="director-status" role="status" class="muted">Save a creative brief to begin.</p><pre id="director-log" hidden></pre>
