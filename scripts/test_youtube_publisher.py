@@ -113,6 +113,28 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.y.starts, 1)
         self.assertEqual(self.worker().receipts["entry-2"]["state"], "needs_review")
 
+    def test_optional_rolling_daily_cap_persists_and_resumes(self):
+        next_plan = plan("entry-2")
+        next_plan["scheduled_at"] += 2 * 86400
+        self.s.plans[next_plan["id"]] = next_plan
+        def paced():
+            return y.Worker(self.s, self.y, self.root/"receipts.json",
+                            self.root/"status.json", self.root/"staging", 1)
+        w = paced()
+        w.cycle()
+        self.assertEqual(self.y.starts, 1)
+        self.assertEqual(w.receipts["entry-2"]["state"], "waiting_for_daily_slot")
+        self.assertEqual(self.s.downloads, ["entry-1"])
+        paced().cycle()
+        self.assertEqual(self.y.starts, 1)
+        # Our mock returns identical media; after the cap expires, existing
+        # duplicate protection still blocks the second transfer.
+        with patch.object(y.time, "time", return_value=w.receipts["entry-1"]["upload_started_at"]+86401):
+            resumed = paced()
+            resumed.cycle()
+        self.assertEqual(self.y.starts, 1)
+        self.assertEqual(resumed.receipts["entry-2"]["state"], "needs_review")
+
     def test_public_only_after_remote_verified(self):
         w = self.worker()
         w.cycle()

@@ -300,7 +300,7 @@ async fn list_entries(
             entry.youtube_delivery = report.as_ref()
                 .and_then(|r| r.get(&entry.id))
                 .and_then(|r| r.as_str())
-                .filter(|v| ["uploading", "private", "scheduled_on_youtube", "published_verified", "canceled_on_youtube", "needs_review", "waiting_for_processing", "missed_time", "error"].contains(v))
+                .filter(|v| ["uploading", "private", "scheduled_on_youtube", "published_verified", "canceled_on_youtube", "needs_review", "waiting_for_processing", "waiting_for_daily_slot", "missed_time", "error"].contains(v))
                 .map(str::to_owned);
         }
     }

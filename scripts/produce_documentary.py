@@ -280,6 +280,7 @@ def main(argv=None):
     parser.add_argument("--piper-model", type=Path)
     parser.add_argument("--fps", choices=[1, 24, 30], type=int, default=24,
                         help="1 = fast editable storyboard draft; 24/30 = regular video")
+    parser.add_argument("--max-tempo-deviation", type=float, default=None, help="Optional maximum natural speech duration deviation from target (e.g. 0.10)")
     parser.add_argument("--preview-scenes", type=int, default=0)
     parser.add_argument("--visual-mode", choices=["rhythm","static"], default="rhythm")
     parser.add_argument("--workers",type=int,default=1,help="Parallel scene encoders (1–4); keep low on small laptops")
@@ -323,6 +324,11 @@ def main(argv=None):
     target = round(sum(lengths)) if args.preview_scenes else plan["target_seconds"]
     if not 20 <= target <= 3600:
         raise ProductionError("Preview duration is outside 20–3600s")
+    if args.max_tempo_deviation is not None:
+        if not 0 <= args.max_tempo_deviation <= 0.4:
+            raise ProductionError("max-tempo-deviation must be between 0 and 0.4")
+        if abs(sum(lengths) / target - 1) > args.max_tempo_deviation:
+            raise ProductionError(f"Natural narration is {sum(lengths):.0f}s for {target}s. Revise the script or target rather than stretching speech.")
     times = allocate_seconds(lengths, target)
     captions, chapter_starts, tasks = [], [], []
     offset = 0
