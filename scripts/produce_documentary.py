@@ -205,7 +205,7 @@ def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps
     else:
         # Original vector-like documentary title cards, no downloaded visuals.
         for name, content in {
-            "chapter": f"REAL QUESTIONS KENYA  /  {scene['chapter'].upper()}",
+            "chapter": f"REAL QUESTIONS  /  {scene['chapter'].upper()}",
             "heading": textwrap.fill(scene["heading"], 28),
             "takeaway": textwrap.fill(scene["takeaway"], 47),
             "counter": f"STORY {index + 1:02} / {total:02}",

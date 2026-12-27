@@ -109,6 +109,21 @@ class DirectorTests(unittest.TestCase):
         p = self.wait(ident)
         self.assertEqual(p["job"]["status"], "completed", p.get("log"))
         self.assertTrue(p["render_ready"])
+        self.assertEqual(len(p["thumbnail_set"]["items"]), 3)
+        version = p["thumbnail_set"]["version"]
+        files = sorted((self.root / ident / "thumbnails" / version).glob("thumbnail-*.jpg"))
+        self.assertEqual(len(files), 3)
+        self.assertEqual(len({director.file_sha(f) for f in files}), 3)
+        for f in files:
+            self.assertLessEqual(f.stat().st_size, 2 * 1024 * 1024)
+            dim = subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+                    "-show_entries","stream=width,height","-of","csv=p=0",str(f)],text=True).strip()
+            self.assertEqual(dim,"3840,2160")
+        self.call("select_thumbnail", {"slot":2,"version":"wrong"}, ident, ok=False)
+        selected = self.call("select_thumbnail", {"slot":2,"version":version}, ident)
+        self.assertEqual(selected["thumbnail_set"]["selected"], 2)
+        self.assertTrue(Path(selected["selected_thumbnail_path"]).is_file())
+
         self.assertFalse(p["project_id"])
         media = self.root / ident / "media"
         self.assertTrue((media/"documentary.srt").stat().st_size > 0)
@@ -119,6 +134,7 @@ class DirectorTests(unittest.TestCase):
         p = self.call("get", ident=ident)
         self.assertFalse(p["render_ready"])
         self.assertFalse(p["plan_approved"])
+        self.assertIsNone(p["thumbnail_set"])
 
 if __name__ == "__main__":
     unittest.main()

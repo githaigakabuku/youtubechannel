@@ -842,6 +842,11 @@
     $('#director-render').disabled=locked||!saved||director.planDirty||!p?.plan_approved;
     $('#director-register').disabled=locked||!saved||director.planDirty||!p?.render_ready;
     $('#director-open-studio').hidden=!p?.project_id;
+    const thumbLocked=director.busy||running||!saved||director.planDirty||!p?.plan;
+    for(const sel of ['#director-thumb-art','#director-thumb-render','#director-thumb-text-1','#director-thumb-text-2','#director-thumb-text-3'])$(sel).disabled=thumbLocked;
+    $('#director-thumb-clear').disabled=thumbLocked||!p?.thumbnail_artwork;
+    $$('#director-thumb-grid button').forEach(b=>b.disabled=thumbLocked);
+
     $('#director-plan-summary').textContent=p?.plan? (director.planDirty ? 'Unsaved edits — save before rendering.' :
       `${p.plan.scenes.length} scenes · ${p.plan.target_seconds}s · ${p.plan_approved?'Plan approved':'Awaiting plan approval'}`) : 'No saved episode plan.';
   }
@@ -854,6 +859,17 @@
       $('#director-plan').value=p?.plan?JSON.stringify(p.plan,null,2):'';
       director.briefDirty=false;director.planDirty=false;
     }
+    const set=p?.thumbnail_set;
+    if(replaceFields){
+      for(let i=1;i<=3;i++)$('#director-thumb-text-'+i).value=p?.thumbnail_text?.[i-1]||set?.items?.[i-1]?.text||'';
+    }
+    $('#director-thumb-art-status').textContent=p?.thumbnail_artwork?'Local artwork imported':'Graphic layout (no imported image)';
+    $('#director-thumb-grid').innerHTML=(set?.items||[]).map(item=>{
+      const selected=set.selected===item.slot;
+      const url=`/api/director/${encodeURIComponent(p.id)}/thumb/${encodeURIComponent(set.version)}/${item.slot}`;
+      return `<article class="director-thumb-card ${selected?'chosen':''}"><img src="${url}" alt="${esc(item.text)}" loading="lazy"><strong>${esc(item.label)}</strong><button class="secondary-button" data-thumbnail-slot="${item.slot}">${selected?'Selected ✓':'Select thumbnail'}</button></article>`;
+    }).join('');
+    $('#director-thumb-status').textContent=p?.thumbnail_error|| (set?.selected?`Selected local JPEG: ${p.selected_thumbnail_path}. Upload this with the approved video in YouTube Studio.`:set?'Review all three and select one.':'Three thumbnails will be rendered automatically after the full documentary, or generate them now.');
     const sources=p?.research||[];
     $('#director-results').innerHTML=sources.map(row=>`<article><a href="${esc(/^https?:\/\//i.test(row.url)?row.url:'#')}" target="_blank" rel="noopener noreferrer">${esc(row.title)}</a><p class="muted">${esc(row.status)} · ${esc(row.notes)}</p></article>`).join('');
     const j=p?.job||{};
@@ -918,6 +934,35 @@
     }catch(error){toast(error.message,'error');}
     finally{director.busy=false;directorControls();}
   }
+  $('#director-thumb-render').addEventListener('click',()=>{
+    if(director.project?.thumbnail_set?.selected&&!confirm('Generate a new set? This clears the previous thumbnail selection when successful.'))return;
+    directorAction('thumbnails',{texts:[1,2,3].map(i=>$('#director-thumb-text-'+i).value.trim())});
+  });
+  $('#director-thumb-grid').addEventListener('click',e=>{
+    const b=e.target.closest('[data-thumbnail-slot]');if(!b)return;
+    directorAction('select_thumbnail',{slot:Number(b.dataset.thumbnailSlot),version:director.project.thumbnail_set.version});
+  });
+  $('#director-thumb-clear').addEventListener('click',()=>{
+    if(confirm('Remove imported artwork and invalidate the current thumbnail set?'))directorAction('clear_thumbnail_art');
+  });
+  $('#director-thumb-art').addEventListener('change',async e=>{
+    const f=e.target.files?.[0],target=director.project?.id;e.target.value='';if(!f)return;
+    if(!confirm('Confirm that you own or have permission to use this artwork commercially. This replaces the current thumbnail set.'))return;
+    try{
+      const bitmap=await createImageBitmap(f);
+      const canvas=document.createElement('canvas'),scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height));
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#101010';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+      let jpeg='';
+      for(const quality of [.85,.72,.55,.4,.25]){
+        jpeg=canvas.toDataURL('image/jpeg',quality).split(',')[1];
+        if(jpeg.length<950000)break;
+      }
+      if(jpeg.length>=950000)throw new Error('Artwork is too detailed. Choose a smaller source image.');
+      if(director.project?.id!==target)throw new Error('Project changed while importing artwork. Select it again.');
+      await directorAction('import_thumbnail_art',{authorized:true,jpeg});
+    }catch(error){toast(error.message,'error');}
+  });
   $('#director-new').addEventListener('click',()=>{
     if(!directorCanLeave())return;
     ++director.request;directorShow(null);$('#director-idea').focus();
@@ -938,7 +983,7 @@
   $('#director-copy').addEventListener('click',async()=>{
     const b=directorBrief();
     if(!b.idea){toast('Enter an idea first.','error');return;}
-    const prompt=`You are the editorial research assistant for Real Questions Kenya. Research this brief with reliable books, studies and primary sources. Distinguish fictional illustrations from facts; don't invent citations. Write unique, useful narration at a natural pace, approximately 160 words/minute, without padding. Produce a JSON object compatible with YouCash with title (120 bytes max), hook (100 chars max), target_seconds equal to ${b.target_seconds}, scenes (1–120 objects with chapter 60 chars max, heading 78 chars, takeaway 145 chars, narration 15+ words and max 6000 chars), sources (objects title,url,notes). The actual research must support the claims. Include source links and original wording. Brief: ${JSON.stringify(b)}. Optional unverified candidate links (inspect them before citing): ${JSON.stringify((director.project?.research||[]).map(x=>({title:x.title,url:x.url})))}`;
+    const prompt=`You are the editorial research assistant for Real Questions. Research this brief with reliable books, studies and primary sources. Distinguish fictional illustrations from facts; don't invent citations. Write unique, useful narration at a natural pace, approximately 160 words/minute, without padding. Produce a JSON object compatible with YouCash with title (120 bytes max), hook (100 chars max), target_seconds equal to ${b.target_seconds}, scenes (1–120 objects with chapter 60 chars max, heading 78 chars, takeaway 145 chars, narration 15+ words and max 6000 chars), sources (objects title,url,notes). The actual research must support the claims. Include source links and original wording. Brief: ${JSON.stringify(b)}. Optional unverified candidate links (inspect them before citing): ${JSON.stringify((director.project?.research||[]).map(x=>({title:x.title,url:x.url})))}`;
     try{await navigator.clipboard.writeText(prompt);toast('Assistant brief copied. Paste the completed JSON plan back here.');}
     catch(e){toast('Clipboard unavailable; copy your idea and notes manually.','error');}
   });

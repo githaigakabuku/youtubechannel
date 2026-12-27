@@ -81,7 +81,7 @@ def rhythm_filters(scene, index, total, directory, offset, seconds, raw_seconds,
     # Consistent brand and reading zone; layout rotates every loop globally.
     box(0,0,1280,9,accent)
     box(54,78,1172,2,"0x405463")
-    text("chapter",f"REAL QUESTIONS KENYA  /  {scene['chapter'].upper()}",85,24,55,32,"0xB4C7D5")
+    text("chapter",f"REAL QUESTIONS  /  {scene['chapter'].upper()}",85,24,55,32,"0xB4C7D5")
     text("counter",f"STORY {index+1:02} / {total:02}",28,18,55,681,"0xB4C7D5")
     box(55,659,1170,4,"0x405463")
     box(55,659,round(1170*(index+1)/total),4,accent)
