@@ -61,10 +61,18 @@
               <label for="publish-description">Description / caption</label><textarea id="publish-description" rows="5" maxlength="5000" placeholder="Write the description, source attribution and hashtags if appropriate."></textarea>
               <label for="publish-time">Planned release date and time</label><input id="publish-time" type="datetime-local" required>
               <p class="field-hint" id="publish-zone"></p>
+              <div id="youtube-auto-options">
+                <label><input type="checkbox" id="publish-auto-youtube"> Automatically upload and schedule on YouTube</label>
+                <p class="field-hint">Requires the authorized local YouTube publisher. Review the exact output and run the publisher; connect once with <code>python3 scripts/youtube_publisher.py connect --client-file /path/to/client.json</code>.</p>
+                <div id="youtube-audience-options" hidden>
+                  <label for="publish-made-for-kids">Audience</label><select id="publish-made-for-kids"><option value="">Choose after reviewing</option><option value="false">Not made for kids</option><option value="true">Made for kids</option></select>
+                  <label for="publish-synthetic">Realistic altered or synthetic content requiring disclosure</label><select id="publish-synthetic"><option value="">Choose after reviewing</option><option value="false">No</option><option value="true">Yes</option></select>
+                </div>
+              </div>
               <button type="submit" class="create-button" id="plan-publish">Add to publishing plan</button>
             </form>
           </div>
-          <div class="publish-queue-area"><div class="section-title-row"><div><h3>Project releases</h3><p>Download, upload manually, then record the published link.</p></div><button type="button" class="secondary-button small" id="refresh-publishing" disabled>Refresh</button></div><div id="publishing-queue" class="publishing-queue" aria-live="polite"><div class="timeline-empty">Choose a project to view its planned releases.</div></div></div>
+          <div class="publish-queue-area"><div class="section-title-row"><div><h3>Project releases</h3><p>Manual handoff or authorized YouTube worker. Keep the worker running to reconcile schedule changes.</p></div><button type="button" class="secondary-button small" id="refresh-publishing" disabled>Refresh</button></div><div id="publishing-queue" class="publishing-queue" aria-live="polite"><div class="timeline-empty">Choose a project to view its planned releases.</div></div></div>
         </div>
       </section></section>
     <footer class="app-footer"><span>YOUCASH STUDIO <span class="footer-dot">·</span> PRIVATE BY DESIGN</span><span>Make it original. Make it yours.</span></footer>

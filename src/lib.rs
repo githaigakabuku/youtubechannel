@@ -70,6 +70,10 @@ impl AppState {
             "TEXT NOT NULL DEFAULT 'local'",
         )?;
         db.execute_batch(include_str!("../migrations/0003_publish_queue.sql"))?;
+        // Existing plans remain manual; auto delivery requires explicit opt-in.
+        ensure_column(&db, "publish_queue", "auto_youtube", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_column(&db, "publish_queue", "youtube_made_for_kids", "INTEGER")?;
+        ensure_column(&db, "publish_queue", "youtube_synthetic", "INTEGER")?;
         let recovery_time = now();
         db.execute(
             "UPDATE analysis_jobs SET state='queued',updated_at=?1 WHERE state='running'",

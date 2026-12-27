@@ -1,5 +1,5 @@
-//! Local, manual publishing handoffs. There is deliberately no external upload,
-//! credential storage, or claim of automatic publication in this module.
+//! Approved-render publishing handoffs, with opt-in delivery by the local
+//! YouTube worker. OAuth credentials and outbound calls never enter this API.
 use super::*;
 
 #[derive(Clone, Debug, Serialize)]
@@ -20,6 +20,11 @@ struct PublishEntry {
     output_modified_ns: i64,
     created_at: i64,
     updated_at: i64,
+    auto_youtube: bool,
+    youtube_made_for_kids: Option<bool>,
+    youtube_synthetic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    youtube_delivery: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +34,10 @@ struct CreateEntry {
     #[serde(default)]
     description: String,
     scheduled_at: i64,
+    #[serde(default)]
+    auto_youtube: bool,
+    youtube_made_for_kids: Option<bool>,
+    youtube_synthetic: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -43,7 +52,7 @@ struct ApprovedRender {
     modified_ns: i64,
 }
 
-const ENTRY_FIELDS: &str = "id,project_id,job_id,platform,title,description,scheduled_at,status,error,published_url,output_size,output_modified_ns,created_at,updated_at";
+const ENTRY_FIELDS: &str = "id,project_id,job_id,platform,title,description,scheduled_at,status,error,published_url,output_size,output_modified_ns,created_at,updated_at,auto_youtube,youtube_made_for_kids,youtube_synthetic";
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -83,6 +92,10 @@ fn read_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PublishEntry> {
         output_modified_ns: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        auto_youtube: row.get::<_, i64>(14)? != 0,
+        youtube_made_for_kids: row.get::<_, Option<i64>>(15)?.map(|v| v != 0),
+        youtube_synthetic: row.get::<_, Option<i64>>(16)?.map(|v| v != 0),
+        youtube_delivery: None,
     })
 }
 
@@ -269,6 +282,11 @@ async fn list_entries(
     let rows = stmt.query_map([&project_id], read_entry)?;
     let mut entries = rows.collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
+    // The separate worker writes only sanitized state here, never OAuth tokens
+    // or resumable session URLs. Ignore unavailable or malformed reports.
+    let report = fs::read(s.workspace("jobs").join("youtube-status.json"))
+        .ok().filter(|v| v.len() <= 1_048_576)
+        .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok());
     for entry in &mut entries {
         if entry.status == "scheduled" {
             if let Err(e) = revalidate(&db, &s, entry) {
@@ -277,6 +295,13 @@ async fn list_entries(
                 }
                 *entry = load_entry(&db, &entry.id)?;
             }
+        }
+        if entry.auto_youtube {
+            entry.youtube_delivery = report.as_ref()
+                .and_then(|r| r.get(&entry.id))
+                .and_then(|r| r.as_str())
+                .filter(|v| ["uploading", "private", "scheduled_on_youtube", "published_verified", "canceled_on_youtube", "needs_review", "waiting_for_processing", "missed_time", "error"].contains(v))
+                .map(str::to_owned);
         }
     }
     Ok(Json(entries))
@@ -305,6 +330,9 @@ async fn create_entry(
     if input.scheduled_at <= stamp || input.scheduled_at > 253_402_300_799 {
         return Err(ApiError::bad("Schedule must be a valid future UTC Unix timestamp in seconds"));
     }
+    if input.auto_youtube && (input.platform != "youtube" || input.youtube_made_for_kids.is_none() || input.youtube_synthetic.is_none() || input.scheduled_at < stamp + 600) {
+        return Err(ApiError::bad("Automatic YouTube delivery requires an explicit audience and synthetic-content choice and a release at least ten minutes away"));
+    }
 
     let db = s.db()?;
     let render = validate_render(
@@ -325,8 +353,8 @@ async fn create_entry(
     }
     let id = Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO publish_queue (id,project_id,job_id,platform,title,description,scheduled_at,status,output_size,output_modified_ns,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'scheduled',?8,?9,?10,?10)",
-        params![id,project_id,render.job_id,input.platform,title,description,input.scheduled_at,render.size,render.modified_ns,stamp],
+        "INSERT INTO publish_queue (id,project_id,job_id,platform,title,description,scheduled_at,status,output_size,output_modified_ns,created_at,updated_at,auto_youtube,youtube_made_for_kids,youtube_synthetic) VALUES (?1,?2,?3,?4,?5,?6,?7,'scheduled',?8,?9,?10,?10,?11,?12,?13)",
+        params![id,project_id,render.job_id,input.platform,title,description,input.scheduled_at,render.size,render.modified_ns,stamp,input.auto_youtube,input.youtube_made_for_kids,input.youtube_synthetic],
     )?;
     Ok((StatusCode::CREATED, Json(load_entry(&db, &id)?)))
 }

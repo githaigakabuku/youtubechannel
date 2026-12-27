@@ -696,7 +696,7 @@
     $('#publish-context').textContent=approved
       ? 'Your current render is approved. Plan a release for this output; rights will be checked again before download and when recording publication.'
       : project ? 'Render and approve the current version first to add a new release. Earlier records remain visible below.' : 'Choose a project to plan a release.';
-    $('#publish-zone').textContent=`Uses your browser’s local time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone||'local time'}). The planned time is saved in UTC; no automatic upload is scheduled.`;
+    $('#publish-zone').textContent=`Uses your browser’s local time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone||'local time'}). The planned time is saved in UTC. Auto delivery requires the authorized local worker.`;
     if(state.publishingProject!==projectId) {
       state.publishingProject=projectId;
       form.reset();
@@ -710,6 +710,12 @@
   function applyPublishPlatformLimits() {
     const instagram=$('#publish-platform').value==='instagram';
     $('#publish-description').maxLength=instagram?2200:5000;
+    $('#youtube-auto-options').hidden=instagram;
+    if(instagram)$('#publish-auto-youtube').checked=false;
+    const auto=!instagram&&$('#publish-auto-youtube').checked;
+    $('#youtube-audience-options').hidden=!auto;
+    $('#publish-made-for-kids').required=auto;
+    $('#publish-synthetic').required=auto;
   }
   function renderPublishing(entries) {
     const box=$('#publishing-queue');
@@ -723,11 +729,12 @@
       const path=`/api/publishing/${encodeURIComponent(entry.id)}`;
       return `<article class="publishing-item" data-publishing-id="${esc(entry.id)}">
         <div class="publishing-item-head"><div><strong>${esc(entry.title)}</strong><p>${platform} · ${esc(date)}</p></div><span class="publish-state ${active?'scheduled':blocked?'blocked':published?'published':'canceled'}">${esc(status)}</span></div>
+        ${entry.auto_youtube?`<p class="field-hint">Automatic YouTube · ${esc((entry.youtube_delivery||'waiting for worker').replaceAll('_',' '))}</p>`:''}
         <p class="publishing-description">${esc(entry.description||'No description or caption.')}</p>
         ${entry.error?`<p class="publish-error">${esc(entry.error)}</p>`:''}
         ${published&&entry.published_url?`<p class="published-link">Recorded link: <span>${esc(entry.published_url)}</span></p>`:''}
         ${active?`<div class="publishing-actions"><a class="secondary-button small" href="${esc(path)}/download" download>Download approved MP4</a><button type="button" class="secondary-button small" data-publish-cancel="${esc(entry.id)}">Cancel plan</button></div>
-        <form class="published-url-form" data-published-entry="${esc(entry.id)}"><label>Record your published URL<input type="url" name="url" maxlength="1024" placeholder="${entry.platform==='instagram'?'https://www.instagram.com/reel/…':'https://www.youtube.com/shorts/…'}" required></label><button type="submit" class="secondary-button small">Record published</button></form>`:blocked?`<button type="button" class="secondary-button small" data-publish-cancel="${esc(entry.id)}">Cancel blocked plan</button>`:''}
+        ${!entry.auto_youtube?`<form class="published-url-form" data-published-entry="${esc(entry.id)}"><label>Record your published URL<input type="url" name="url" maxlength="1024" placeholder="${entry.platform==='instagram'?'https://www.instagram.com/reel/…':'https://www.youtube.com/shorts/…'}" required></label><button type="submit" class="secondary-button small">Record published</button></form>`:''}`:blocked?`<button type="button" class="secondary-button small" data-publish-cancel="${esc(entry.id)}">Cancel blocked plan</button>`:''}
       </article>`;
     }).join('');
   }
@@ -754,17 +761,20 @@
     const button=$('#plan-publish');
     const platform=$('#publish-platform').value;
     const description=$('#publish-description').value.trim();
+    const auto_youtube=platform==='youtube'&&$('#publish-auto-youtube').checked;
+    const made=$('#publish-made-for-kids').value, synthetic=$('#publish-synthetic').value;
+    if(auto_youtube&&(!made||!synthetic||seconds<Math.floor(Date.now()/1000)+600)){toast('Choose audience/disclosure and a release at least ten minutes from now.','error');return;}
     if(description.length>(platform==='instagram'?2200:5000)){toast('Shorten the description for this platform.','error');return;}
     button.disabled=true;
     try {
-      await api(`/api/projects/${encodeURIComponent(id)}/publishing`,{method:'POST',body:JSON.stringify({platform,title:$('#publish-title').value.trim(),description,scheduled_at:seconds})});
+      await api(`/api/projects/${encodeURIComponent(id)}/publishing`,{method:'POST',body:JSON.stringify({platform,title:$('#publish-title').value.trim(),description,scheduled_at:seconds,auto_youtube,youtube_made_for_kids:auto_youtube?made==='true':null,youtube_synthetic:auto_youtube?synthetic==='true':null})});
       if($('#review-project').value===id)await loadPublishing(id);
-      toast('Release plan saved. You must upload manually; no network upload was started.');
+      toast(auto_youtube?'Automatic delivery queued. The authorized worker must upload and confirm the YouTube schedule.':'Manual release plan saved.');
     } catch(error){toast(error.message,'error');}
     finally{button.disabled=false;}
   }
   async function cancelPublication(button) {
-    if(!window.confirm('Cancel this planned release?'))return;
+    if(!window.confirm('Cancel this planned release? For an automatic delivery, keep the worker running and verify cancellation in YouTube Studio.'))return;
     const projectId=$('#review-project').value;
     button.disabled=true;
     try {
@@ -810,7 +820,7 @@
   $('#editor-project').addEventListener('change',e=>{if(!canSwitchEditor(e.target.value)){e.target.value=state.editorProject;return;}state.activeProject=e.target.value;prepareEditor();});
   $('#review-project').addEventListener('change',prepareReview);
   $('#publish-form').addEventListener('submit',schedulePublication);
-  $('#publish-platform').addEventListener('change',applyPublishPlatformLimits);
+  $('#publish-platform').addEventListener('change',applyPublishPlatformLimits);$('#publish-auto-youtube').addEventListener('change',applyPublishPlatformLimits);
   $('#refresh-publishing').addEventListener('click',()=>loadPublishing($('#review-project').value));
   $('#publishing-queue').addEventListener('click',event=>{const button=event.target.closest('[data-publish-cancel]');if(button)cancelPublication(button);});
   $('#publishing-queue').addEventListener('submit',recordPublication);
