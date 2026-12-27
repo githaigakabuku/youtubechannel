@@ -189,3 +189,61 @@ Register/import the resulting original footage in YouCash as an asset and
 edit it into a documentary timeline; confirm its rights before rendering.
 Use the offline narration pipeline for speech. No external code is required
 for the built-in graphic-card engine.
+
+### 3-second / 20-second visual rhythm and transfer ZIPs
+
+The documentary producer now defaults to an inexpensive original graphic
+rhythm: a change in focus or a narration-derived popup every **3 seconds**, and
+a new graphic composition every **20 seconds**. The loop is on the **global
+documentary clock**, not reset when the source scene changes. At each 20-second
+boundary its last focus beat is shortened to two seconds. The three
+compositions alternate. A readable complete spoken cue is selected from actual
+local narration timings, or the plan's original takeaway is used. The design
+keeps text above the existing lower-caption safe zone.
+
+This is a graphic cut/popup treatment, **not** generated live-action footage or
+continuous Cinetic camera motion. It renders only one graphic frame per second
+and repeats that frame at the requested output rate. The existing independent
+1080p landscape renderer, captions, rights, review and publishing queue remain
+unchanged. Use `--visual-mode static` to restore the old card treatment. Choose
+`--visual-beat 2..8` and `--visual-loop 12..60` (loop at least twice as long as
+the beat) to adjust the rhythm. Avoid distracting changes when an important
+statement needs more time to read.
+
+```bash
+# Preview the first two scenes quickly and make a portable transfer ZIP.
+python3 scripts/produce_documentary.py --plan path/to/episode.json \
+  --output-dir workspace/inbox/nepo-preview --preview-scenes 2 \
+  --fps 1 --visual-beat 3 --visual-loop 20 --zip
+
+# Full documentary, normal output frame rate, smaller transfer archives.
+python3 scripts/produce_documentary.py --plan path/to/episode.json \
+  --output-dir workspace/inbox/nepo-full --fps 24 --workers 2 \
+  --visual-mode rhythm --zip-part-mib 12 --register
+```
+
+The narration cache uses a separate explicit audio revision, including the
+original producer revision, voice and model identifiers, so changing the
+visual cadence or packaging settings no longer invalidates existing narration.
+Cached PCM durations are read from WAV headers rather than starting FFprobe
+for every cue. Scene encoders can run in parallel (`--workers 1..4`, default
+one; use one on memory-constrained computers), but assembly and captions
+stay in script order. Reuse the same output directory to reuse cached work;
+never run two producers in the same output directory simultaneously.
+
+MP4s at least 20 MiB are automatically packaged as ZIPs with their SRT, plan
+and manifest after the master is verified. Use `--zip` to package smaller
+previews or `--no-zip` for local-only work. For interrupted transfers,
+`--zip-part-mib 12` creates independently extractable ZIPs of approximately
+12 MiB of media each (the first also contains attachments). Extract the entire
+numbered set into one folder and follow the enclosed instructions to
+reconstruct the exact video, verified by SHA-256. Split media fragments are not
+independently playable. Archive generation does not upload to YouTube.
+
+To package an existing export without rendering again:
+
+```bash
+python3 scripts/package_export.py workspace/inbox/nepo-full/documentary.mp4 \
+  --include workspace/inbox/nepo-full/documentary.srt \
+  --output workspace/inbox/nepo-full/documentary-transfer.zip --split-mib 12
+```
