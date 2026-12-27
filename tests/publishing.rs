@@ -88,6 +88,7 @@ async fn manual_queue_requires_exact_approval_platform_rights_and_future_date() 
     assert_eq!(status,StatusCode::CREATED,"{entry}");
     assert_eq!(entry["job_id"], "job");
     assert_eq!(entry["status"], "scheduled");
+    assert_eq!(entry["auto_youtube"], false);
     let entry_id = entry["id"].as_str().unwrap();
     assert_eq!(call(&router,"POST",endpoint,Some(payload("youtube",future))).await.0,StatusCode::CONFLICT);
     let response = router.clone().oneshot(
@@ -106,6 +107,32 @@ async fn manual_queue_requires_exact_approval_platform_rights_and_future_date() 
     assert_eq!(call(&router,"GET",&format!("/api/publishing/{entry_id}/download"),None).await.0,StatusCode::CONFLICT);
     let (_, canceled) = call(&router,"POST",&format!("/api/publishing/{entry_id}/cancel"),Some(json!({}))).await;
     assert_eq!(canceled["status"],"canceled");
+}
+
+#[tokio::test]
+async fn automatic_youtube_is_explicit_and_keeps_approval_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path());
+    let router = app(AppState::open(dir.path()).unwrap());
+    let endpoint = "/api/projects/project/publishing";
+    let future = epoch() + 86_400;
+    let mut auto = payload("youtube", future);
+    auto["auto_youtube"] = json!(true);
+    assert_eq!(call(&router,"POST",endpoint,Some(auto.clone())).await.0,StatusCode::BAD_REQUEST);
+    auto["youtube_made_for_kids"] = json!(false);
+    auto["youtube_synthetic"] = json!(true);
+    auto["scheduled_at"] = json!(epoch()+120);
+    assert_eq!(call(&router,"POST",endpoint,Some(auto.clone())).await.0,StatusCode::BAD_REQUEST);
+    auto["scheduled_at"] = json!(future);
+    let (status, entry) = call(&router,"POST",endpoint,Some(auto)).await;
+    assert_eq!(status,StatusCode::CREATED,"{entry}");
+    assert_eq!(entry["auto_youtube"], true);
+    assert_eq!(entry["youtube_made_for_kids"], false);
+    assert_eq!(entry["youtube_synthetic"], true);
+    assert_eq!(entry["status"], "scheduled");
+    let (_, entries) = call(&router,"GET",endpoint,None).await;
+    assert_eq!(entries[0]["auto_youtube"], true);
+    assert!(entries[0].get("youtube_delivery").is_none());
 }
 
 #[tokio::test]

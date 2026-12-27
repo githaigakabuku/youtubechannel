@@ -79,9 +79,30 @@ Each render gets a unique file and job record. Changing the timeline clears its 
 3. Save the plan. The date is stored as a UTC timestamp. Download the approved MP4 from the entry and use the platform's own upload/schedule controls. Instagram handoffs require both the existing YouTube production clearance and Instagram permission for all used assets. Review all applicable licensing and attribution obligations.
 4. Record the genuine video URL after publishing externally. This records your report, not a verified platform upload.
 
-Publishing plans are attached to the specific approved render job and file, with rights checked at the planned date and again on download or recording publication. Edits, rerenders and rights revocations block stale plans; create a new plan after a new approval. The app stores publishing metadata locally. **It does not have platform credentials, background publishing, or automatic uploading.** Direct YouTube/Instagram integration requires separate account authorization and a secure platform adapter.
+Publishing plans are attached to the specific approved render job and file, with rights checked at the planned date and again on download or recording publication. Edits, rerenders and rights revocations block stale plans; create a new plan after a new approval. The default remains a manual handoff, including for Instagram.
 
-This increment preserves the existing 20–180 second vertical editing workflow, FFmpeg renderer, local database and asset approval process. Horizontal documentary exports, narrated multi-track productions and live scheduled upload are later additive milestones, not existing features.
+### Automatic YouTube publishing (optional, local worker)
+
+YouCash now has a standard-library Python worker using Google's official YouTube Data API. It never uploads manual plans or exports that have not passed the existing approval and rights gate. It uploads privately, waits for processing, rechecks the exact plan, then sets the requested future YouTube publication timestamp; a schedule is only reported as confirmed after YouTube returns the matching date. The worker verifies public status before recording the publication. There is no paid AI service involved.
+
+**One-time connection on your computer:** In Google Cloud enable the YouTube Data API v3, configure an OAuth consent screen (add your account as a test user if required), and create an OAuth client of type **Desktop app**. Download the client JSON to a private folder, not this repository. Follow Google's project verification/audit requirements if applicable. Google may limit public publication from some projects; check the actual schedule in YouTube Studio. OAuth test-mode refresh tokens can expire; reconnect if needed. Run:
+
+```sh
+python3 scripts/youtube_publisher.py connect --client-file /private/path/client_secret.json
+python3 scripts/youtube_publisher.py status
+```
+
+The local browser opens Google's consent page. Select your intended channel; this is the one required account-owner action. Confirm the printed channel name/ID. The app requests YouTube read/manage-video access required to schedule and cancel uploads. The OAuth refresh token and resumable session receipts are stored only in the git-ignored `secrets/youtube/` directory with private file permissions where supported. Never commit or share those files; revoke access at Google if needed.
+
+1. Start YouCash (`cargo run`). Review the original MP4, then approve the exact output.
+2. Under **Review & export**, choose YouTube, write the title and description, choose a time at least ten minutes away, opt in to **Automatically upload and schedule on YouTube**, and set the audience and synthetic-content disclosure accurately. Only select uploads that have not already been manually published.
+3. In a separate terminal run `python3 scripts/youtube_publisher.py plan` to inspect opt-in plans. Run `python3 scripts/youtube_publisher.py run --watch` for automatic delivery and reconciliation every 60 seconds. `--port` goes before the subcommand if the local studio uses a non-default port. The worker considers schedules in the next seven days; it holds missed times private rather than publishing immediately.
+4. Refresh **Project releases** to see sanitized delivery state, or run `python3 scripts/youtube_publisher.py status`. Confirm `scheduled_on_youtube` in YouTube Studio. Resumable sessions are saved before sending media bytes and resumed rather than starting a duplicate; identical media is held for review. A missing/expired session, account mismatch or unexpected remote schedule requires reconciliation in Studio instead of a blind retry.
+5. If you cancel or edit a queued output, leave the worker running so it can attempt to remove the remote private video's publication date. **Native YouTube schedules can still run if the worker or local machine is offline.** Always verify urgent cancellations directly in YouTube Studio. Never assume local cancellation alone removed a remote schedule. Private uploads are not automatically deleted. Once a video is public the worker does not unpublish it.
+
+Official setup: https://developers.google.com/identity/protocols/oauth2/native-app and https://developers.google.com/youtube/data/reference/rest/v3/videos. The worker's API and safety behavior can be tested locally without credentials. A live upload requires a real Google OAuth connection, network access and approved media; possible provider restrictions or consent expiry are not bypassed.
+
+This increment preserves the existing 20–180 second vertical editing workflow, FFmpeg renderer, local database and asset approval process. Horizontal documentary exports and narrated multi-track productions are later additive milestones. Automatic Instagram delivery is not implemented.
 
 ## Checks
 
