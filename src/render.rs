@@ -73,10 +73,10 @@ fn text_width(text: &str) -> f64 {
     text.chars().map(glyph_em).sum()
 }
 
-fn wrap_text(text: &str, font_size: u32) -> Vec<String> {
+fn wrap_text(text: &str, font_size: u32, safe_width: f64) -> Vec<String> {
     // A narrower maximum than the usable safe area leaves room for font
     // metrics, text borders, and the right-hand Shorts controls.
-    let max_width = 740.0 / f64::from(font_size);
+    let max_width = safe_width / f64::from(font_size);
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut width = 0.0;
@@ -107,10 +107,10 @@ fn wrap_text(text: &str, font_size: u32) -> Vec<String> {
     lines
 }
 
-fn fit_text(text: &str, preferred_size: u32, min_size: u32) -> (u32, Vec<String>) {
+fn fit_text(text: &str, preferred_size: u32, min_size: u32, safe_width: f64) -> (u32, Vec<String>) {
     let mut size = preferred_size;
     loop {
-        let lines = wrap_text(text, size);
+        let lines = wrap_text(text, size, safe_width);
         if lines.len() <= 3 || size <= min_size {
             return (size, lines);
         }
@@ -156,7 +156,7 @@ fn caption_pages(t: &Timeline) -> Vec<CaptionPage> {
             continue;
         }
         let size = t.style.caption_size;
-        let (font_size, lines) = fit_text(&cue.text, size, (size * 3 / 4).max(32));
+        let (font_size, lines) = fit_text(&cue.text, size, (size * 3 / 4).max(32), safe_width(t));
         let chunks: Vec<&[String]> = lines.chunks(3).collect();
         let page_count = chunks.len();
         for (page_i, chunk) in chunks.into_iter().enumerate() {
@@ -177,12 +177,111 @@ fn caption_pages(t: &Timeline) -> Vec<CaptionPage> {
     pages
 }
 
+fn safe_width(t: &Timeline) -> f64 {
+    if t.output.width > t.output.height { 1580.0 } else { 740.0 }
+}
+
+const CHAPTER_SECONDS: u32 = 120;
+
+// Re-use the ordinary renderer in bounded batches. Source offsets and cue
+// times are independently intersected and rebased to each chapter's clock.
+fn chapter(t: &Timeline, start: u32, end: u32) -> Timeline {
+    let (lo, hi) = (f64::from(start), f64::from(end));
+    let mut part = t.clone();
+    part.output.duration_seconds = end - start;
+    if start != 0 { part.hook.clear(); }
+    part.segments = t.segments.iter().filter_map(|s| {
+        let a = s.timeline_start.max(lo);
+        let b = s.timeline_end.min(hi);
+        if b <= a { return None; }
+        let mut clip = s.clone();
+        clip.source_in = s.source_in + a - s.timeline_start;
+        clip.source_out = (s.source_in + b - s.timeline_start).min(s.source_out);
+        clip.timeline_start = a - lo;
+        clip.timeline_end = b - lo;
+        Some(clip)
+    }).collect();
+    // Normalize overlapping and simultaneous cues on the original clock
+    // before intersecting, otherwise superseded subtitles could reappear
+    // at a chapter boundary.
+    let mut sorted = t.captions.clone();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut cues: Vec<crate::Caption> = Vec::new();
+    for c in sorted {
+        if let Some(last) = cues.last_mut() {
+            if last.start == c.start {
+                if last.text != c.text { last.text.push(' '); last.text.push_str(&c.text); }
+                last.end = last.end.max(c.end);
+                continue;
+            }
+        }
+        cues.push(c);
+    }
+    for i in 0..cues.len().saturating_sub(1) {
+        let next = cues[i + 1].start;
+        cues[i].end = cues[i].end.min(next);
+    }
+    part.captions = cues.iter().filter_map(|c| {
+        let a = c.start.max(lo);
+        let b = c.end.min(hi);
+        if b <= a { return None; }
+        let mut cue = c.clone();
+        cue.start = a - lo;
+        cue.end = b - lo;
+        Some(cue)
+    }).collect();
+    part
+}
+
 pub(crate) fn render_to_file(
     s: &AppState,
     p: &Project,
     t: &Timeline,
     out: &FsPath,
 ) -> Result<(), ApiError> {
+    if t.output.width <= t.output.height || t.output.duration_seconds <= CHAPTER_SECONDS {
+        return render_part(s, p, t, out);
+    }
+    // Unique job directory, never reused across edits. All chapters must pass
+    // the existing source rights checks before the final master is produced.
+    let dir = s.workspace("temp").join(format!("documentary-{}", Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    let result = (|| {
+        let mut concat = String::new();
+        let mut start = 0;
+        while start < t.output.duration_seconds {
+            let end = (start + CHAPTER_SECONDS).min(t.output.duration_seconds);
+            let name = format!("chapter-{start:04}.mp4");
+            render_part(s, p, &chapter(t, start, end), &dir.join(&name))?;
+            concat.push_str(&format!("file '{name}'\n"));
+            start = end;
+        }
+        fs::write(dir.join("chapters.txt"), concat)?;
+        let result = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i"])
+            .arg(dir.join("chapters.txt"))
+            .args(["-c", "copy", "-t"])
+            .arg(t.output.duration_seconds.to_string())
+            .args(["-movflags", "+faststart"])
+            .arg(out)
+            .output()?;
+        if !result.status.success() {
+            return Err(ApiError::internal(format!("Documentary assembly failed: {}", String::from_utf8_lossy(&result.stderr).chars().take(500).collect::<String>())));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(dir);
+    result
+}
+
+fn render_part(
+    s: &AppState,
+    p: &Project,
+    t: &Timeline,
+    out: &FsPath,
+) -> Result<(), ApiError> {
+    let (width, height) = (t.output.width, t.output.height);
+    let landscape = width > height;
     let mut temp_artifacts = TempArtifacts(Vec::new());
     let mut sources = Vec::new();
     for seg in &t.segments {
@@ -253,10 +352,11 @@ pub(crate) fn render_to_file(
         let dur = seg.timeline_end - seg.timeline_start;
         let start = seg.source_in - source_seek(seg.source_in);
         let source_dur = (seg.source_out - seg.source_in).min(dur);
-        filters.push(format!("[{idx}:v:0]setpts=PTS-STARTPTS,trim=start={start:.6}:duration={source_dur:.6},setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=duration={dur:.6},setpts=PTS-STARTPTS[clip_v{idx}]"));
+        filters.push(format!("[{idx}:v:0]setpts=PTS-STARTPTS,trim=start={start:.6}:duration={source_dur:.6},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=duration={dur:.6},setpts=PTS-STARTPTS[clip_v{idx}]"));
         if *has_audio {
+            let fades = if landscape { String::new() } else { format!(",afade=t=in:st=0:d=0.06,afade=t=out:st={:.6}:d=0.06", (dur-0.06).max(0.0)) };
             filters.push(format!(
-                "[{idx}:a:0]asetpts=PTS-STARTPTS,atrim=start={start:.6}:duration={source_dur:.6},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,apad=pad_dur={dur:.6},atrim=duration={dur:.6},afade=t=in:st=0:d=0.06,afade=t=out:st={:.6}:d=0.06[clip_a{idx}]",(dur-0.06).max(0.0)
+                "[{idx}:a:0]asetpts=PTS-STARTPTS,atrim=start={start:.6}:duration={source_dur:.6},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,apad=pad_dur={dur:.6},atrim=duration={dur:.6}{fades}[clip_a{idx}]"
             ));
         } else {
             filters.push(format!(
@@ -269,21 +369,23 @@ pub(crate) fn render_to_file(
         "{concat_inputs}concat=n={video_count}:v=1:a=1[vcat][acat]"
     ));
 
-    let hookfile = s
-        .workspace("temp")
-        .join(format!("{}-hook.txt", Uuid::new_v4()));
-    let (hook_size, hook_lines) = fit_text(&t.hook, 76, 32);
-    temp_artifacts.0.push(hookfile.clone());
-    fs::write(&hookfile, hook_lines.join("\n"))?;
-    // The hook occupies its own top zone; captions stay in their respective
-    // safe zones, above the bottom controls and clear of the right-side UI.
-    filters.push(format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=white:fontsize={hook_size}:line_spacing=10:borderw=4:bordercolor=black@0.85:x=max(80\\,(w-100-text_w)/2):y=max(100\\,h*0.15-text_h/2):enable='gte(t,0)*lt(t,3)'[overlay_hook]",escape_filter_path(&hookfile)));
-    let mut prior = "overlay_hook".to_string();
+    let mut prior = "vcat".to_string();
+    if !t.hook.trim().is_empty() {
+        let hookfile = s.workspace("temp").join(format!("{}-hook.txt", Uuid::new_v4()));
+        let (hook_size, hook_lines) = fit_text(&t.hook, if landscape { 64 } else { 76 }, 32, safe_width(t));
+        temp_artifacts.0.push(hookfile.clone());
+        fs::write(&hookfile, hook_lines.join("\n"))?;
+        filters.push(format!("[vcat]drawtext=textfile='{}':expansion=none:fontcolor=white:fontsize={hook_size}:line_spacing=10:borderw=4:bordercolor=black@0.85:x=max(80\\,(w-100-text_w)/2):y=max(100\\,h*0.15-text_h/2):enable='gte(t,0)*lt(t,3)'[overlay_hook]",escape_filter_path(&hookfile)));
+        prior = "overlay_hook".to_string();
+    }
     let caption_color = format!("0x{}", &t.style.caption_color[1..]);
-    let caption_y = match t.style.caption_position.as_str() {
-        "upper" => "h*0.39-text_h/2",
-        "center" => "h*0.53-text_h/2",
-        _ => "h*0.68-text_h/2",
+    let caption_y = match (landscape, t.style.caption_position.as_str()) {
+        (true, "upper") => "h*0.22-text_h/2",
+        (true, "center") => "h*0.50-text_h/2",
+        (true, _) => "h*0.82-text_h/2",
+        (false, "upper") => "h*0.39-text_h/2",
+        (false, "center") => "h*0.53-text_h/2",
+        (false, _) => "h*0.68-text_h/2",
     };
     for (i, cap) in caption_pages(t).iter().enumerate() {
         let file = s
@@ -308,8 +410,11 @@ pub(crate) fn render_to_file(
     let mut graph = filters.join(";");
     graph.push(';');
     graph.push_str(&format!("[{final_v}]null[vfinal]"));
-    cmd.arg("-filter_complex")
-        .arg(graph)
+    let graph_file = s.workspace("temp").join(format!("{}-filters.txt", Uuid::new_v4()));
+    fs::write(&graph_file, graph)?;
+    temp_artifacts.0.push(graph_file.clone());
+    cmd.arg("-filter_complex_script")
+        .arg(graph_file)
         .args(["-map", "[vfinal]", "-map", "[aout]", "-t"])
         .arg(t.output.duration_seconds.to_string())
         .args([
@@ -340,4 +445,41 @@ pub(crate) fn render_to_file(
         return Err(error);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod documentary_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chapter_preserves_source_offsets_and_rebases_crossing_cues() {
+        let timeline: Timeline = serde_json::from_value(json!({
+            "version": 1, "project_id": "p", "hook": "Opening only",
+            "output": {"width": 1920, "height": 1080, "fps": 30, "duration_seconds": 3600},
+            "segments": [
+                {"asset_id":"a","source_in":30,"source_out":180,"timeline_start":0,"timeline_end":150},
+                {"asset_id":"b","source_in":600,"source_out":4050,"timeline_start":150,"timeline_end":3600}
+            ],
+            "captions": [
+                {"text":"earlier","start":100,"end":140},
+                {"text":"crossing","start":115,"end":125},
+                {"text":"later","start":150,"end":155}
+            ],
+            "music_asset_id": null
+        })).unwrap();
+        let second = chapter(&timeline, 120, 240);
+        assert_eq!(second.output.duration_seconds, 120);
+        assert!(second.hook.is_empty());
+        assert_eq!(second.segments[0].source_in, 150.0);
+        assert_eq!(second.segments[0].timeline_end, 30.0);
+        assert_eq!(second.segments[1].source_in, 600.0);
+        assert_eq!(second.segments[1].source_out, 690.0);
+        assert_eq!(second.captions.len(), 2);
+        assert_eq!(second.captions[0].text, "crossing");
+        assert_eq!(second.captions[0].start, 0.0);
+        assert_eq!(second.captions[0].end, 5.0);
+        assert_eq!(second.captions[1].start, 30.0);
+        assert_eq!(chapter(&timeline, 3480, 3600).segments[0].source_out, 4050.0);
+    }
 }

@@ -33,7 +33,7 @@ SCOPES = ("https://www.googleapis.com/auth/youtube.force-ssl",
 CHUNK = 8 * 1024 * 1024
 MIN_LEAD = 120
 HORIZON = 7 * 86400
-MAX_MEDIA = 1024 * 1024 * 1024
+MAX_MEDIA = 16 * 1024 * 1024 * 1024
 ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 STATES = {"uploading", "private", "scheduled_on_youtube", "published_verified",
           "canceled_on_youtube", "needs_review", "waiting_for_processing", "missed_time", "error"}
@@ -351,7 +351,7 @@ class Studio:
                         break
                     count += len(b)
                     if count > MAX_MEDIA:
-                        raise PublisherError("Media exceeds the local publisher's 1 GiB limit")
+                        raise PublisherError("Media exceeds the local publisher's 16 GiB limit")
                     f.write(b)
                     digest.update(b)
                 if count == 0:

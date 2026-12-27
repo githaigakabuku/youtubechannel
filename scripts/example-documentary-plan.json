@@ -1,0 +1,13 @@
+{
+  "title": "An example original documentary scene",
+  "hook": "A surname opens a door. What happens next?",
+  "target_seconds": 35,
+  "scenes": [
+    {
+      "chapter": "Opening",
+      "heading": "A surname opens a door",
+      "takeaway": "Support is different from exemption.",
+      "narration": "Imagine two children in a family with a famous surname. Both have access to opportunities, but they still need to learn how to solve problems. One child is encouraged to explore interests and make reasonable mistakes. The other is expected to protect a public image. These are fictional situations, not predictions about any actual person."
+    }
+  ]
+}
