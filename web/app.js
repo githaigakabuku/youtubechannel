@@ -31,7 +31,7 @@
   function projectCard(p) {
     const progress = p.status === 'rendering' ? 'RENDERING' : p.approval_status === 'approved' ? 'APPROVED' : p.render_path ? 'REVIEW' : p.timeline ? 'EDITING' : 'DRAFT';
     const date = new Date(Number(p.updated_at) * 1000).toLocaleDateString(undefined, { month:'short', day:'numeric' });
-    return `<article class="project-card glass" data-project-card="${esc(p.id)}" tabindex="0" role="button" aria-label="Open project ${esc(p.title)}"><div class="project-art"><span class="project-status">${progress}</span><span class="art-label">POV STORY · ${p.target_duration}s</span></div><h3 class="project-title">${esc(p.title)}</h3><p class="project-subtitle">${esc(p.channel_profile.replaceAll('_',' '))} · ${p.target_duration}s vertical</p><div class="project-card-bottom"><span>UPDATED ${date.toUpperCase()}</span><span class="project-open">Open project ↗</span></div></article>`;
+    return `<article class="project-card glass" data-project-card="${esc(p.id)}" tabindex="0" role="button" aria-label="Open project ${esc(p.title)}"><div class="project-art"><span class="project-status">${progress}</span><span class="art-label">${p.channel_profile==='documentary'?'DOCUMENTARY':'POV STORY'} · ${p.target_duration}s</span></div><h3 class="project-title">${esc(p.title)}</h3><p class="project-subtitle">${esc(p.channel_profile.replaceAll('_',' '))} · ${p.target_duration}s · ${p.channel_profile==='documentary'?'landscape':'vertical'}</p><div class="project-card-bottom"><span>UPDATED ${date.toUpperCase()}</span><span class="project-open">Open project ↗</span></div></article>`;
   }
   function renderProjects() {
     $('#stat-projects').textContent = state.projects.length;
@@ -70,14 +70,14 @@
   function formatBytes(bytes){if(!bytes)return '0 B';const units=['B','KB','MB','GB','TB'];const power=Math.min(Math.floor(Math.log(bytes)/Math.log(1024)),units.length-1);return `${(bytes/1024**power).toFixed(power?1:0)} ${units[power]}`;}
   function renderRecentJobs(jobs){
     if(!jobs.length){$('#latest-jobs').innerHTML='<div class="timeline-empty">Render jobs will appear here when you create a Short.</div>';return;}
-    $('#latest-jobs').innerHTML=jobs.map(job=>{const stateClass=job.status==='completed'?'done':job.status==='failed'?'failed':['queued','validating','rendering'].includes(job.status)?'running':'';const time=new Date(Number(job.started_at)*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});return `<div class="job-row"><span class="job-title">${esc(job.title)}</span><span class="job-state ${stateClass}"><i></i>${esc(job.status)}${job.approval_status==='approved'?' · approved':''}</span><span class="job-time">${time}</span><span class="job-profile">1080 × 1920</span>${job.error?`<span class="job-error">${esc(job.error)}</span>`:''}</div>`;}).join('');
+    $('#latest-jobs').innerHTML=jobs.map(job=>{const stateClass=job.status==='completed'?'done':job.status==='failed'?'failed':['queued','validating','rendering'].includes(job.status)?'running':'';const time=new Date(Number(job.started_at)*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});return `<div class="job-row"><span class="job-title">${esc(job.title)}</span><span class="job-state ${stateClass}"><i></i>${esc(job.status)}${job.approval_status==='approved'?' · approved':''}</span><span class="job-time">${time}</span><span class="job-profile">Local MP4</span>${job.error?`<span class="job-error">${esc(job.error)}</span>`:''}</div>`;}).join('');
   }
   function selectedProject() { return $('#asset-project').value || $('#editor-project').value || $('#review-project').value || state.activeProject; }
   async function createProject(ev) {
     ev.preventDefault();
     if(!canSwitchEditor(''))return;
     try {
-      const p = await api('/api/projects', { method:'POST', body:JSON.stringify({ title:$('#project-title').value.trim(), channel_profile:'pov_story', target_duration:Number($('#project-duration').value) }) });
+      const p = await api('/api/projects', { method:'POST', body:JSON.stringify({ title:$('#project-title').value.trim(), channel_profile:Number($('#project-duration').value)>180?'documentary':'pov_story', target_duration:Number($('#project-duration').value) }) });
       state.activeProject = p.id; modal(false); $('#project-form').reset(); await refresh(); $('#editor-project').value = p.id; setView('editor'); toast('Project created. Add your opening hook when you’re ready.');
     } catch (e) { toast(e.message,'error'); }
   }
@@ -170,6 +170,7 @@
         // Update rights/asset choices without discarding the current source trims.
         $$('.segment-row').forEach(row=>{const select=row.querySelector('.segment-asset');select.innerHTML=segmentOptions(assets,select.value);updateSegmentLimits(row);});
         updateEditorMusic(assets,$('#music-asset').value);
+        $('#music-asset').disabled=p.channel_profile==='documentary';
       } else {
         const duration=$('#duration-select'),value=String(p.target_duration);
         if(![...duration.options].some(o=>o.value===value))duration.add(new Option(`${value} seconds`,value));
@@ -181,7 +182,9 @@
         $('#caption-size').value=p.timeline?.style?.caption_size||58;
         $('#srt-timing-mode').value='output';
         updateEditorMusic(assets,p.timeline?.music_asset_id);
+        $('#music-asset').disabled=p.channel_profile==='documentary';
         setEditorReady(true);
+        $('#music-asset').disabled=p.channel_profile==='documentary';
         $('#editor-save-state').textContent=p.timeline?'Editing plan saved':'New editing plan';
       }
       updateSequenceTotal();
@@ -618,7 +621,8 @@
       const captions=validateCaptionCues(readCaptions(),duration);
       const revision=state.editorRevision;
       state.editorSaving=true;
-      const t={version:1,project_id:id,output:{width:1080,height:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null,style:{caption_color:$('#caption-color').value.toUpperCase(),caption_position:$('#caption-position').value,caption_size:Number($('#caption-size').value)}};
+      const documentary=state.projects.find(p=>p.id===id)?.channel_profile==='documentary';
+      const t={version:1,project_id:id,output:{width:documentary?1920:1080,height:documentary?1080:1920,fps:30,duration_seconds:duration},hook:$('#hook-text').value.trim(),segments,captions,music_asset_id:$('#music-asset').value||null,style:{caption_color:$('#caption-color').value.toUpperCase(),caption_position:$('#caption-position').value,caption_size:Number($('#caption-size').value)}};
       await api(`/api/projects/${id}/timeline`,{method:'PUT',body:JSON.stringify(t)});
       if(state.editorProject===id&&state.editorRevision===revision)setEditorSaved();
       refresh().catch(error=>toast(error.message,'error'));
@@ -677,7 +681,7 @@
       $('#review-meta').textContent='Your export details and rights status will appear here.';
     }else if(p.render_path){
       $('#review-player').innerHTML=`<video class="review-video" controls playsinline preload="metadata" src="/api/projects/${encodeURIComponent(p.id)}/preview"></video>`;
-      $('#review-meta').innerHTML=`<strong>${esc(p.title)}</strong><br>${p.target_duration}s · 1080 × 1920 · H.264 / AAC<br>Status: ${esc(p.approval_status||'awaiting human review')}<br>Export: workspace/renders/<br><span>Watch the entire short and check captions, sound, safe zones and rights notes before deciding.</span>`;
+      $('#review-meta').innerHTML=`<strong>${esc(p.title)}</strong><br>${p.target_duration}s · ${p.channel_profile==='documentary'?'1920 × 1080':'1080 × 1920'} · H.264 / AAC<br>Status: ${esc(p.approval_status||'awaiting human review')}<br>Export: workspace/renders/<br><span>Watch the entire video and check captions, sound, safe zones and rights notes before deciding.</span>`;
     }else{
       $('#review-player').innerHTML='<div class="review-empty"><h3>This project has no completed render yet.</h3><p>Save an editing plan and start the render from the builder.</p></div>';
       $('#review-meta').textContent='A completed render is required before approval.';
@@ -801,7 +805,7 @@
   }
   async function startRender(id){
     if(!id){toast('Choose a project first.','error');return;}
-    try{const queued=await api(`/api/projects/${id}/render`,{method:'POST',body:'{}'});toast('Rendering your Short locally…');let job=queued;const deadline=Date.now()+180000;while(['queued','validating','rendering'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,650));job=await api(`/api/jobs/${queued.id}`);}if(job.status==='failed'){toast(job.error||'Render failed.','error');return;}if(job.status!=='completed'){toast('Render is taking longer than expected. Check Review & export for its status.','error');return;}await refresh();$('#review-project').value=id;setView('review');prepareReview();toast('Render complete. Watch the preview and record your decision.');}
+    try{const queued=await api(`/api/projects/${id}/render`,{method:'POST',body:'{}'});toast('Rendering your video locally…');let job=queued;const deadline=Date.now()+180000;while(['queued','validating','rendering'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,650));job=await api(`/api/jobs/${queued.id}`);}if(job.status==='failed'){toast(job.error||'Render failed.','error');return;}if(job.status!=='completed'){toast('Render continues in the background. Check Review & export for its status.');return;}await refresh();$('#review-project').value=id;setView('review');prepareReview();toast('Render complete. Watch the preview and record your decision.');}
     catch(e){toast(e.message,'error');}
   }
   async function decision(value){const id=$('#review-project').value;if(!id){toast('Choose a rendered project first.','error');return;}try{const r=await api(`/api/projects/${id}/approval`,{method:'POST',body:JSON.stringify({decision:value,note:$('#approval-note').value.trim()})});await refresh();prepareReview();toast(value==='approved'?'Export approved and saved locally.':'Export rejected. Revise the plan and render a new version.');}catch(e){toast(e.message,'error');}}

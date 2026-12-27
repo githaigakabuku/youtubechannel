@@ -41,9 +41,10 @@ pub(crate) async fn create_project(
     if title.is_empty() || title.len() > 120 {
         return Err(ApiError::bad("Title must contain 1–120 characters"));
     }
-    if !(20..=180).contains(&input.target_duration) {
+    let max_duration = if input.channel_profile == "documentary" { 3600 } else { 180 };
+    if !(20..=max_duration).contains(&input.target_duration) {
         return Err(ApiError::bad(
-            "Target duration must be between 20 and 180 seconds",
+            format!("Target duration must be between 20 and {max_duration} seconds"),
         ));
     }
     let id = Uuid::new_v4().to_string();

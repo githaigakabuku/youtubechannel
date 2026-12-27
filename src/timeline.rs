@@ -57,13 +57,22 @@ pub fn validate_timeline(t: &Timeline, p: &Project) -> Result<(), String> {
     if t.project_id != p.id {
         return Err("Timeline project_id does not match".into());
     }
-    if (t.output.width, t.output.height, t.output.fps) != (1080, 1920, 30) {
-        return Err("MVP output must be 1080×1920 at 30 fps".into());
+    let documentary = p.channel_profile == "documentary";
+    let (width, height, max_duration) = if documentary {
+        (1920, 1080, 3600)
+    } else {
+        (1080, 1920, 180)
+    };
+    if (t.output.width, t.output.height, t.output.fps) != (width, height, 30) {
+        return Err(format!("Output must be {width}×{height} at 30 fps for this project"));
     }
-    if !(20..=180).contains(&t.output.duration_seconds)
+    if !(20..=max_duration).contains(&t.output.duration_seconds)
         || t.output.duration_seconds != p.target_duration
     {
-        return Err("Timeline duration must match the 20–180 second project duration".into());
+        return Err(format!("Timeline duration must match the 20–{max_duration} second project duration"));
+    }
+    if documentary && t.music_asset_id.is_some() {
+        return Err("Documentary audio must be mixed into cleared source clips; separate music looping is not supported".into());
     }
     if t.hook.trim().is_empty() || t.hook.chars().count() > 100 {
         return Err("Hook must contain 1–100 characters".into());

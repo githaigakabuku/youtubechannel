@@ -836,3 +836,22 @@ async fn create_scan_rights_render_preview_and_approval_work_end_to_end() {
         "changing rights must invalidate prior approval"
     );
 }
+
+#[tokio::test]
+async fn documentary_profile_accepts_hour_and_preserves_short_limits() {
+    let dir = tempdir().unwrap();
+    let app = app(AppState::open(dir.path()).unwrap());
+    let (status, doc) = call(&app, "POST", "/api/projects", Some(json!({
+        "title":"Documentary", "channel_profile":"documentary", "target_duration":3600
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(doc["target_duration"], 3600);
+    let (status, _) = call(&app, "POST", "/api/projects", Some(json!({
+        "title":"Not a Short", "target_duration":3600
+    }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&app, "POST", "/api/projects", Some(json!({
+        "title":"Too long", "channel_profile":"documentary", "target_duration":3601
+    }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

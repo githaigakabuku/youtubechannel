@@ -117,3 +117,75 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 The integration tests exercise synthetic footage, cached transcription and local ranking, rights gates, release-plan persistence and invalidation, FFmpeg output dimensions, preview, and approval. The CI workflow uses a standard Linux runner and does not need any paid API credentials.
 
 `workspace/`, build output, media, local databases, credentials, and secrets are excluded from Git. Do not expose the server beyond localhost without adding authentication, CSRF protection, and hardened file access controls.
+
+## Local landscape documentary engine (20 seconds–60 minutes)
+
+The existing Short workflow stays at 1080 × 1920 / 30 fps, maximum 180 seconds.
+Choose a 5, 10, 30, or 60-minute documentary in Create project for landscape
+1920 × 1080 / 30 fps. The API also accepts custom documentary durations
+(20–3600 seconds) with `channel_profile: "documentary"`. The ordinary editor,
+asset rights checks, caption clock, render jobs, review and YouTube scheduling
+are reused. The renderer assembles long outputs from bounded 120-second
+sections with source-relative offsets and output-relative subtitles preserved.
+A failed render stops and cleans its job sections; the producer below caches
+the expensive original scene work separately. Landscape audio comes from the
+cleared source(s); separate looped music is deliberately disabled.
+
+### Produce an original narrated documentary without paid APIs
+
+Install Python 3, FFmpeg (including drawtext, libx264 and the optional flite
+filter), FFprobe and a local font. Confirm with `ffmpeg -filters | grep flite`.
+On a distribution without Flite, install Piper separately and supply a licensed
+local voice model (`--voice piper --piper-model /path/to/model.onnx`; companion
+model JSON must be installed). Choose a model whose licensing permits your
+intended commercial usage. No cloud voice, AI API or downloaded footage is
+required. Flite is an intelligible but synthetic draft voice.
+
+```bash
+# Preview several scenes first (normal 24 fps by default).
+python3 scripts/produce_documentary.py \
+  --plan path/to/episode.json --output-dir workspace/inbox/documentary-draft \
+  --preview-scenes 2
+
+# Build the whole planned runtime, then register it in the running existing app.
+python3 scripts/produce_documentary.py \
+  --plan path/to/episode.json --output-dir workspace/inbox/documentary-full \
+  --register
+```
+
+A plan has a `title`, `hook`, integer `target_seconds`, and `scenes` list;
+each scene has `chapter`, `heading`, `takeaway`, and original `narration`.
+See `scripts/example-documentary-plan.json` for a small offline example.
+The producer measures actual speech, rejects extreme speed changes rather than
+padding to an hour, emits timed SRT, uses original graphic cards, caches
+rendered scenes per content/config and writes a SHA-256 manifest. `--fps 1`
+creates a fast storyboard review draft; choose 24 or 30 for a regular MP4.
+The register option references the local master in the existing trusted
+inbox and creates a landscape timeline with captions. It does **not** mark
+rights approved, render, approve, upload, or publish automatically. Confirm
+rights in Asset library, render in Video builder, watch and approve in Review
+& export, then use the existing YouTube schedule and OAuth uploader. Long
+uploads may require a verified YouTube channel. The uploader's local streamed
+media limit is 16 GiB. Allow time and disk space for a 1080p one-hour export.
+
+### Optional original motion-graphics scenes
+
+[doorlessai/explainer-video](https://github.com/doorlessai/explainer-video)
+is MIT-licensed and supports local Three.js/Canvas scene-to-video rendering.
+It is useful for a small number of **original** short animated explanations,
+not as a replacement for YouCash or the hour-long assembler (Chromium captures
+individual frames). No upstream code, signature channel designs, bundled
+music or network services are installed automatically. If you independently
+install and review that project and its local Chromium/Node dependencies, run
+its original-HTML renderer with the `--silent` option, for example from its
+checkout:
+
+```bash
+node core/cli.mjs render /path/to/original-scene.html --aspect 16:9 --fps 30 \
+  --duration 12 --out /path/to/youcash/workspace/inbox/original-scene.mp4 --silent
+```
+
+Register/import the resulting original footage in YouCash as an asset and
+edit it into a documentary timeline; confirm its rights before rendering.
+Use the offline narration pipeline for speech. No external code is required
+for the built-in graphic-card engine.
