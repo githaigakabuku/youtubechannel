@@ -67,3 +67,29 @@
 #editor-save-state{color:#a4adbf}
 .candidate-card .cut-duration{color:var(--aqua)}
 @media(max-width:760px){.caption-column-labels{grid-template-columns:minmax(0,1fr) 62px 62px 27px;gap:5px}.srt-timing{grid-template-columns:1fr}.segment-output{margin-left:0}}
+
+/* Director Mode extends the existing local studio. */
+.director-layout{display:grid;grid-template-columns:minmax(210px, .75fr) minmax(0,2.25fr);gap:18px;align-items:start}
+.director-library{position:sticky;top:20px;display:grid;gap:14px}
+.director-workspace{display:grid;gap:18px;min-width:0}
+.director-workspace .panel{display:grid;gap:14px;min-width:0}
+.director-workspace form{display:grid;gap:12px}
+.director-workspace textarea,.director-workspace input,.director-workspace select{width:100%;min-width:0}
+.director-workspace textarea{resize:vertical}
+.director-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+.director-settings label{display:grid;gap:6px;font-size:12px}
+.director-inline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.director-inline input{flex:1;min-width:150px}
+.director-list{display:grid;gap:8px;max-height:55vh;overflow:auto}
+.director-list button{text-align:left;padding:12px;border:1px solid rgba(255,255,255,.13);border-radius:10px;background:rgba(255,255,255,.03);color:inherit;cursor:pointer;overflow-wrap:anywhere}
+.director-list button[aria-current="true"]{border-color:#a18aff;background:rgba(161,138,255,.12)}
+.director-list small{display:block;margin-top:4px;color:#a2a4b3}
+.director-upload{cursor:pointer;position:relative}
+.director-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}
+#director-results{display:grid;gap:8px}
+#director-results article{padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:8px;overflow-wrap:anywhere}
+#director-results a{color:#b9aaff}
+#director-log{white-space:pre-wrap;overflow:auto;max-height:180px;padding:12px;background:#10121b;border-radius:8px;font-size:11px;color:#b9bbca}
+#director-watch video{width:100%;max-height:520px;background:#08090d;border-radius:9px}
+#director-watch p{margin:8px 0}
+@media(max-width:850px){.director-layout{grid-template-columns:1fr}.director-library{position:static}.director-list{max-height:210px}}

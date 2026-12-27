@@ -3,7 +3,7 @@
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const esc = (v = '') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const state = { projects: [], assets: [], sources: [], activeProject: '', activeView: 'overview', localMediaRootId: '', localMediaPath: '', selectedSourcePath: '', providerConfigured: null, publishingProject: '', editorProject: '', editorAssets: [], editorRequest: 0, editorReady: false, editorDirty: false, editorRevision: 0, editorSaving: false, candidateLoading: false };
-  const views = ['overview','projects','assets','editor','review'];
+  const views = ['overview','director','projects','assets','editor','review'];
 
   async function api(path, options = {}) {
     const response = await fetch(path, { headers: { 'Content-Type':'application/json', ...(options.headers || {}) }, ...options });
@@ -20,8 +20,9 @@
     state.activeView = name;
     $$('.view').forEach(v => v.classList.toggle('active-view', v.id === `view-${name}`));
     $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === name));
-    const label = ({overview:'Overview',projects:'Projects',assets:'Asset library',editor:'Short builder',review:'Review & export'})[name];
+    const label = ({overview:'Overview',director:'Director mode',projects:'Projects',assets:'Asset library',editor:'Short builder',review:'Review & export'})[name];
     $('#crumb-current').textContent = label;
+    if (name === 'director') loadDirectorList();
     if (name === 'assets') renderAssets();
     if (name === 'editor') prepareEditor();
     if (name === 'review') prepareReview();
@@ -809,6 +810,170 @@
     catch(e){toast(e.message,'error');}
   }
   async function decision(value){const id=$('#review-project').value;if(!id){toast('Choose a rendered project first.','error');return;}try{const r=await api(`/api/projects/${id}/approval`,{method:'POST',body:JSON.stringify({decision:value,note:$('#approval-note').value.trim()})});await refresh();prepareReview();toast(value==='approved'?'Export approved and saved locally.':'Export rejected. Revise the plan and render a new version.');}catch(e){toast(e.message,'error');}}
+
+
+  // The local director only prepares drafts and hands them into the existing
+  // rights/approval/publishing workflow. No publishing endpoint is called here.
+  const director = {project:null, summary:null, briefDirty:false, planDirty:false, busy:false, timer:null, request:0, mediaKey:''};
+  function directorBrief(){
+    return {idea:$('#director-idea').value.trim(),direction:$('#director-direction').value.trim(),
+      notes:$('#director-notes').value.trim(),target_seconds:Number($('#director-duration').value),
+      beat:Number($('#director-beat').value),loop:Number($('#director-loop').value),
+      fps:Number($('#director-fps').value),workers:Number($('#director-workers').value)};
+  }
+  function directorCanLeave(){
+    return !(director.briefDirty||director.planDirty)||window.confirm('Discard unsaved Director edits?');
+  }
+  function directorControls(){
+    const p=director.project, running=p?.job?.status==='running', locked=director.busy||running||!!p?.project_id;
+    const form=$('#director-brief');
+    form.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=locked||director.planDirty);
+    $('#director-new').disabled=director.busy;
+    const saved=!!p&&!director.briefDirty;
+    $('#director-copy').disabled=director.busy||running;
+    $('#director-query').disabled=locked;
+    $('#director-research').disabled=locked||!saved||!director.summary?.agent_reach||director.planDirty;
+    $('#director-generate').disabled=locked||!saved||!director.summary?.local_model||director.planDirty;
+    $('#director-plan').disabled=locked||!saved;
+    $('#director-import').disabled=locked||!saved;
+    $('#director-save-plan').disabled=locked||!saved;
+    $('#director-approve').disabled=locked||!saved||director.planDirty||!p?.plan||p?.plan_approved;
+    $('#director-preview').disabled=locked||!saved||director.planDirty||!p?.plan||p?.render_ready;
+    $('#director-render').disabled=locked||!saved||director.planDirty||!p?.plan_approved;
+    $('#director-register').disabled=locked||!saved||director.planDirty||!p?.render_ready;
+    $('#director-open-studio').hidden=!p?.project_id;
+    $('#director-plan-summary').textContent=p?.plan? (director.planDirty ? 'Unsaved edits — save before rendering.' :
+      `${p.plan.scenes.length} scenes · ${p.plan.target_seconds}s · ${p.plan_approved?'Plan approved':'Awaiting plan approval'}`) : 'No saved episode plan.';
+  }
+  function directorShow(p,replaceFields=true){
+    director.project=p;
+    if(replaceFields){
+      const b=p?.brief||{idea:'',direction:'',notes:'',target_seconds:600,beat:3,loop:20,fps:24,workers:1};
+      for(const [id,k] of Object.entries({idea:'idea',direction:'direction',notes:'notes',duration:'target_seconds',beat:'beat',loop:'loop',fps:'fps',workers:'workers'}))
+        $('#director-'+id).value=b[k];
+      $('#director-plan').value=p?.plan?JSON.stringify(p.plan,null,2):'';
+      director.briefDirty=false;director.planDirty=false;
+    }
+    const sources=p?.research||[];
+    $('#director-results').innerHTML=sources.map(row=>`<article><a href="${esc(/^https?:\/\//i.test(row.url)?row.url:'#')}" target="_blank" rel="noopener noreferrer">${esc(row.title)}</a><p class="muted">${esc(row.status)} · ${esc(row.notes)}</p></article>`).join('');
+    const j=p?.job||{};
+    $('#director-status').textContent=p?.project_id?'Registered — open the existing Studio to review asset rights and finish publication.':
+      j.status?`${j.action}: ${j.status}${j.error?' — '+j.error:''}`:'Save an episode plan to start your production.';
+    $('#director-log').hidden=!p?.log;
+    $('#director-log').textContent=p?.log||'';
+    const kind=p?.render_ready?'master':p?.preview_ready?'preview':'';
+    const mediaKey=kind?`${p.id}/${kind}/${p.updated}`:'';
+    if(mediaKey!==director.mediaKey){
+      director.mediaKey=mediaKey;
+      $('#director-watch').replaceChildren();
+      if(kind){
+        const heading=document.createElement('p');heading.textContent=kind==='master'?'Full documentary master — '+formatBytes(p.master_bytes):'First-scene review preview (1 FPS)';
+        const video=document.createElement('video');video.controls=true;video.playsInline=true;video.preload='metadata';
+        video.src=`/api/director/${encodeURIComponent(p.id)}/media/${kind}?v=${p.updated}`;
+        $('#director-watch').append(heading,video);
+      }
+    }
+    directorControls();
+    $$('#director-list button').forEach(b=>b.setAttribute('aria-current',String(b.dataset.directorId===p?.id)));
+    clearTimeout(director.timer);
+    if(p?.job?.status==='running'&&state.activeView==='director'){
+      const id=p.id;
+      director.timer=setTimeout(async()=>{
+        try{
+          const next=await api(`/api/director/${encodeURIComponent(id)}`);
+          if(director.project?.id!==id||state.activeView!=='director')return;
+          directorShow(next,next.job?.status!=='running');
+          if(next.job?.status!=='running')loadDirectorList(false);
+        }catch(error){toast(error.message,'error');}
+      },2000);
+    }
+  }
+  async function loadDirectorList(reopen=true){
+    try{
+      const summary=await api('/api/director');
+      director.summary=summary;
+      $('#director-storage').textContent=`${formatBytes(summary.free_bytes)} free · ${summary.storage}`;
+      $('#director-providers').textContent=`Agent Reach: ${summary.agent_reach?'available (optional)':'not installed — source notes work without it'}. Local model: ${summary.local_model||'not configured — paste a plan instead'}.`;
+      $('#director-list').innerHTML=summary.projects.map(p=>`<button type="button" data-director-id="${esc(p.id)}" aria-current="${p.id===director.project?.id}">${esc(p.brief.idea.slice(0,85))}<small>${p.brief.target_seconds}s · ${p.project_id?'Studio draft':p.render_ready?'Master ready':p.job?.status==='running'?'Producing':'Draft'}${p.master_bytes?' · '+formatBytes(p.master_bytes):''}</small></button>`).join('');
+      directorControls();
+      if(reopen&&director.project&&!director.briefDirty&&!director.planDirty&&!director.busy)await openDirector(director.project.id,false);
+      else if(reopen&&!director.project&&!director.briefDirty&&summary.projects.length)await openDirector(summary.projects[0].id,false);
+    }catch(error){$('#director-storage').textContent=error.message;toast(error.message,'error');}
+  }
+  async function openDirector(id,confirmLeave=true){
+    if(director.busy||(confirmLeave&&!directorCanLeave()))return;
+    const req=++director.request;
+    try{const p=await api(`/api/director/${encodeURIComponent(id)}`);
+      if(req===director.request)directorShow(p);
+    }catch(error){toast(error.message,'error');}
+  }
+  async function directorAction(action,body={}){
+    const id=director.project?.id;
+    if(!id||director.busy)return;
+    director.busy=true;directorControls();
+    try{
+      const p=await api(`/api/director/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
+      directorShow(p);loadDirectorList(false);
+      return p;
+    }catch(error){toast(error.message,'error');}
+    finally{director.busy=false;directorControls();}
+  }
+  $('#director-new').addEventListener('click',()=>{
+    if(!directorCanLeave())return;
+    ++director.request;directorShow(null);$('#director-idea').focus();
+  });
+  $('#director-list').addEventListener('click',e=>{
+    const button=e.target.closest('[data-director-id]');if(button)openDirector(button.dataset.directorId);
+  });
+  $('#director-brief').addEventListener('input',()=>{director.briefDirty=true;directorControls();});
+  $('#director-brief').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(director.planDirty){toast('Save or discard the unsaved episode plan first.','error');return;}
+    if(director.project){await directorAction('save',directorBrief());return;}
+    director.busy=true;directorControls();
+    try{const p=await api('/api/director',{method:'POST',body:JSON.stringify(directorBrief())});directorShow(p);await loadDirectorList(false);}
+    catch(error){toast(error.message,'error');}
+    finally{director.busy=false;directorControls();}
+  });
+  $('#director-copy').addEventListener('click',async()=>{
+    const b=directorBrief();
+    if(!b.idea){toast('Enter an idea first.','error');return;}
+    const prompt=`You are the editorial research assistant for Real Questions Kenya. Research this brief with reliable books, studies and primary sources. Distinguish fictional illustrations from facts; don't invent citations. Write unique, useful narration at a natural pace, approximately 160 words/minute, without padding. Produce a JSON object compatible with YouCash with title (120 bytes max), hook (100 chars max), target_seconds equal to ${b.target_seconds}, scenes (1–120 objects with chapter 60 chars max, heading 78 chars, takeaway 145 chars, narration 15+ words and max 6000 chars), sources (objects title,url,notes). The actual research must support the claims. Include source links and original wording. Brief: ${JSON.stringify(b)}. Optional unverified candidate links (inspect them before citing): ${JSON.stringify((director.project?.research||[]).map(x=>({title:x.title,url:x.url})))}`;
+    try{await navigator.clipboard.writeText(prompt);toast('Assistant brief copied. Paste the completed JSON plan back here.');}
+    catch(e){toast('Clipboard unavailable; copy your idea and notes manually.','error');}
+  });
+  $('#director-research').addEventListener('click',()=>{
+    const query=$('#director-query').value.trim();if(query)directorAction('research',{query});else toast('Enter a focused research question.','error');
+  });
+  $('#director-generate').addEventListener('click',()=>{
+    if(director.project?.plan&&!confirm('Replace the saved plan with a new local-model draft?'))return;
+    directorAction('generate');
+  });
+  $('#director-plan').addEventListener('input',()=>{director.planDirty=true;directorControls();});
+  $('#director-import').addEventListener('change',async e=>{
+    const f=e.target.files?.[0];if(!f)return;
+    if(f.size>1000000){toast('Plan JSON must be under 1 MB.','error');return;}
+    try{$('#director-plan').value=JSON.stringify(JSON.parse(await f.text()),null,2);director.planDirty=true;directorControls();}
+    catch(error){toast('Invalid JSON plan.','error');}finally{e.target.value='';}
+  });
+  $('#director-save-plan').addEventListener('click',()=>{
+    try{directorAction('save_plan',{plan:JSON.parse($('#director-plan').value)});}
+    catch(error){toast('Episode plan must be valid JSON.','error');}
+  });
+  $('#director-approve').addEventListener('click',()=>{
+    if(confirm('Confirm you reviewed the script, evidence and original storytelling?'))directorAction('approve_plan',{approved:true});
+  });
+  $('#director-preview').addEventListener('click',()=>directorAction('preview'));
+  $('#director-render').addEventListener('click',()=>directorAction('render'));
+  $('#director-register').addEventListener('click',()=>{
+    if(confirm('Have you watched the complete master and checked accuracy, pacing and originality? This creates an unapproved Studio draft, not a YouTube upload.'))directorAction('register',{reviewed:true});
+  });
+  $('#director-open-studio').addEventListener('click',async()=>{
+    const id=director.project?.project_id;if(!id)return;
+    try{await refresh();state.activeProject=id;$('#asset-project').value=id;setView('assets');toast('Review rights, then open the builder and render the approved export.');}
+    catch(error){toast(error.message,'error');}
+  });
+  directorShow(null);
 
   setupLocalMediaTools();
   document.addEventListener('click', e => {

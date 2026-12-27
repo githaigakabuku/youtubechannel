@@ -247,6 +247,10 @@ pub(crate) fn trusted_local_roots(s: &AppState) -> Vec<PathBuf> {
         }
     }
 
+    if let Some(director) = crate::director::configured_root() {
+        if !roots.contains(&director) { roots.push(director); }
+    }
+
     if let Some(configured) = std::env::var_os("YOUCASH_SOURCE_DIRS") {
         for root in std::env::split_paths(&configured) {
             if let Ok(root) = root.canonicalize() {

@@ -770,6 +770,10 @@ async fn source_preview(
             "Source path is outside configured media roots",
         ));
     }
+    stream_media(canonical, headers).await
+}
+
+pub(crate) async fn stream_media(canonical: PathBuf, headers: HeaderMap) -> Result<Response, ApiError> {
     let size = fs::metadata(&canonical)?.len();
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (start, end, status) = parse_range(range, size)?;

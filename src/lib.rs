@@ -16,6 +16,7 @@ use std::{
 use uuid::Uuid;
 mod analysis;
 mod assets;
+mod director;
 mod jobs;
 mod projects;
 mod publishing;
@@ -142,6 +143,7 @@ pub fn app(state: AppState) -> Router {
         .route("/api/projects/{id}/assets/scan", post(scan_assets))
         .route("/api/projects/{id}/assets/upload", post(upload_asset))
         .merge(analysis::router())
+        .merge(director::router())
         .merge(publishing::router())
         .route(
             "/api/projects/{id}/style-reference",

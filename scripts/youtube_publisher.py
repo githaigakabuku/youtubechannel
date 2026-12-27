@@ -36,7 +36,7 @@ HORIZON = 7 * 86400
 MAX_MEDIA = 16 * 1024 * 1024 * 1024
 ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 STATES = {"uploading", "private", "scheduled_on_youtube", "published_verified",
-          "canceled_on_youtube", "needs_review", "waiting_for_processing", "missed_time", "error"}
+          "canceled_on_youtube", "needs_review", "waiting_for_processing", "waiting_for_daily_slot", "missed_time", "error"}
 
 class PublisherError(Exception):
     pass
@@ -377,10 +377,11 @@ def metadata(e):
     return {k: e[k] for k in keys}
 
 class Worker:
-    def __init__(self, studio, yt, receipt_path, report_path, staging):
+    def __init__(self, studio, yt, receipt_path, report_path, staging, max_new_uploads=0):
         self.studio, self.yt = studio, yt
         self.path, self.report, self.staging = receipt_path, report_path, staging
         self.receipts = load_json(receipt_path, {})
+        self.max_new_uploads = max_new_uploads
         self.staging.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def save(self):
@@ -463,6 +464,16 @@ class Worker:
                 return
             if not self.valid_now(plan):
                 return
+            # Optional editorial pacing: limit new upload attempts, not
+            # resumptions, verification, or existing private schedules.
+            if not rec.get("session") and self.max_new_uploads:
+                start = time.time() - 86400
+                recent = sum(1 for other in self.receipts.values()
+                             if other.get("upload_started_at", 0) > start)
+                if recent >= self.max_new_uploads:
+                    if rec["state"] != "waiting_for_daily_slot":
+                        self.set(rec, "waiting_for_daily_slot")
+                    return
             size, digest = self.studio.download(plan, path)
             if rec.get("digest") and rec["digest"] != digest:
                 raise ManualReview("Approved render fingerprint changed")
@@ -474,6 +485,8 @@ class Worker:
             if not rec.get("session"):
                 if not self.valid_now(plan):
                     return
+                rec["upload_started_at"] = int(time.time())
+                self.save()  # persist the attempt even if the API rejects it
                 rec["session"] = self.yt.start_upload(plan, size)
                 # Persist session before sending any media bytes.
                 self.save()
@@ -522,6 +535,8 @@ def main(argv=None):
     c.add_argument("--client-file", type=Path, required=True)
     r = sub.add_parser("run", help="Deliver opted-in approved plans; default is one pass")
     r.add_argument("--watch", action="store_true", help="Keep reconciling and delivering every 60 seconds")
+    r.add_argument("--max-new-uploads-per-24h", type=int, choices=range(0, 11), default=0,
+                   help="Optional editorial upload-attempt cap (0 preserves existing behavior)")
     sub.add_parser("plan", help="Show pending opted-in local plans without Google requests")
     sub.add_parser("status", help="Show cached connection and sanitized delivery states")
     args = p.parse_args(argv)
@@ -545,7 +560,7 @@ def main(argv=None):
                 connect(args.client_file, conf)
                 return 0
             yt = YouTube(load_json(conf), conf)
-            worker = Worker(studio, yt, receipt, report, private / "media")
+            worker = Worker(studio, yt, receipt, report, private / "media", args.max_new_uploads_per_24h)
             while True:
                 try:
                     worker.cycle()

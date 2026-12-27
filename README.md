@@ -247,3 +247,115 @@ python3 scripts/package_export.py workspace/inbox/nepo-full/documentary.mp4 \
   --include workspace/inbox/nepo-full/documentary.srt \
   --output workspace/inbox/nepo-full/documentary-transfer.zip --split-mib 12
 ```
+
+## Director Mode — ideas to reviewed local documentary
+
+Open **Director mode** in the existing Studio. The director is local and does
+not schedule or upload anything on its own. On Linux/macOS it uses Python 3,
+FFmpeg/FFprobe and file locks (Windows users should run it in WSL). Start from
+the repo root as usual:
+
+```bash
+cargo run --locked
+# Browse http://127.0.0.1:3000 and select Director mode.
+```
+
+1. Save your idea, desired length, creative direction, verified research notes,
+   and visual beat/loop. Set 3/20 seconds or customize them. Default 24 FPS;
+   1 FPS is only a draft-friendly option. Use 1–2 workers on a modest laptop.
+2. Optional **Find sources** invokes an already-installed official Agent Reach
+   CLI with a single bounded public web search. No installation, credentials,
+   comments posting, media download, or retry to bypass platform restrictions.
+   Its candidates are marked unverified; read the sources and add your own notes.
+   Install only a reviewed, pinned official release from
+   https://github.com/Panniantong/Agent-Reach (the identically named PyPI package
+   is unrelated). You can skip Agent Reach entirely.
+3. **Copy assistant brief** lets you take the research/script task to your chosen
+   assistant and paste/import its episode-plan JSON. Alternatively, start Ollama
+   on your laptop with a preinstalled local model and set
+   `YOUCASH_OLLAMA_MODEL` to its exact model name before starting Studio. A local
+   draft is generated in chapter-sized batches, with cached completed batches.
+   No model installation, cloud inference or paid API is configured by Director;
+   source verification, citation entry and script approval remain your job.
+4. Review the editable JSON, save it and approve the exact plan. Editing the brief
+   or plan invalidates preview/master and approval. Preview the first scene,
+   or render the full documentary. The existing FFmpeg/Flite producer caches
+   narration and scenes. Director requires natural speech within 10% of target
+   duration, instead of silently stretching a short script; revise the script or
+   duration if it fails. Current visuals are graphic layouts, not generated B-roll.
+5. Watch the full local master. **Reviewed — send to Studio** registers it using
+   the existing source/timeline pipeline as a draft. Confirm rights there, render
+   the final export with captions, explicitly approve, then set publication time
+   and accurate audience/AI disclosure. Registration is intentionally not a
+   publishing action. If registration fails partway, inspect Projects before
+   making a new brief; no automatic retry can create duplicate projects.
+
+Long jobs run in an isolated local background process; one Director job runs
+at a time to avoid overloading the computer. Reopening Director shows persisted
+job status and the most recent log. If the worker stops, retry rendering to
+reuse cached work. Registered projects are locked in Director; make edits in
+the existing Studio or start a new brief. All media and plans are local, so no
+chat downloads or ZIP creation is required. For transfers, use the existing
+`package_export.py` tool.
+
+### Library storage for 100+ videos
+
+Default: `workspace/inbox/director/<uuid>/`. Plan, evidence, previews, voice/scene
+cache and master stay together. The Director library lists project status,
+master size, path and available disk space. To use an external drive, create an
+existing absolute folder on that mounted drive and launch Studio with:
+
+```bash
+export YOUCASH_DIRECTOR_DIR="/media/$USER/VideoDrive/YouCashLibrary"
+# Optional only: set an already downloaded local Ollama model name
+# export YOUCASH_OLLAMA_MODEL="your-local-model"
+cargo run --locked
+```
+
+The configured directory is automatically a trusted source root. Keep that
+drive mounted at the same path, because registered projects reference their
+masters there. The database and existing final Studio renders remain under
+`workspace/`; back up that directory and the external library separately.
+Never delete active receipts, project assets, master files, caches or drafts
+without checking whether a render or upload references them. The existing
+publisher stages a temporary local copy during upload. Media and credentials
+do not belong in Git. This is local storage, not a cloud backup.
+
+For 100 one-hour videos, 2 Mbps video bitrate is roughly 90 GB for masters alone,
+and 8 Mbps is roughly 360 GB. Allow additional space for source footage, audio,
+caches, final renders, staging and backups; review actual file sizes in Director
+before buying storage. A separate backup drive is advisable, and a 1 TB working
+drive is a reasonable starting capacity if affordable.
+
+### Thoughtful publishing cadence
+
+Schedule one reviewed, original episode per day if appropriate for your audience,
+e.g. 18:00 East Africa Time (change based on your audience, not to evade platform
+rules). One daily release is a workflow choice, not protection from policy review.
+Use truthful metadata, owned/licensed assets, accurate audience and altered/AI
+disclosure, and original substantive narration. Do not batch-upload interchangeable
+templates, repost others' content with minimal edits, or re-upload rejected media
+to avoid enforcement. YouTube also has variable channel-level limits.
+
+For the opt-in automatic worker, after OAuth setup and deliberate scheduling of
+approved projects, choose an optional local **new upload attempt** limit:
+
+```bash
+python3 scripts/youtube_publisher.py run --watch --max-new-uploads-per-24h 1
+```
+
+The cap counts persisted upload attempts in a rolling 24-hour window, survives
+restarts, and does not stop resuming the same upload session, checking its
+schedule, or reconciling cancellation. This is separate from the time that a
+video becomes public. Schedule early enough for processing and the cap; if a
+planned time is missed, review/reschedule manually. The worker still uses its
+existing seven-day horizon, private-first uploads, duplicate-byte detection,
+explicit opt-in and verification. Check YouTube Studio for upload exceptions,
+copyright and restrictions before release. No method guarantees monetization or
+that uploads will never be flagged.
+
+Official guidance:
+- https://support.google.com/youtube/answer/2801973
+- https://support.google.com/youtube/answer/1311392
+- https://support.google.com/youtube/answer/1270709
+- https://support.google.com/youtube/answer/10383400
