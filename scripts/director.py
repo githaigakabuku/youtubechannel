@@ -47,10 +47,17 @@ def brief(value):
     fps, workers = value.get("fps", 24), value.get("workers", 1)
     if type(fps) is not int or fps not in (1, 24, 30) or type(workers) is not int or not 1 <= workers <= 4:
         fail("Choose 1, 24 or 30 FPS and 1–4 workers")
+    voice = value.get("voice", "flite")
+    visual_mode = value.get("visual_mode", "rhythm")
+    if voice not in ("flite", "piper"):
+        fail("Choose local Piper or Flite narration")
+    if visual_mode not in ("rhythm", "motion"):
+        fail("Choose graphic cuts or animated motion")
     return {"idea": text(value.get("idea", ""), "Idea", 8000),
             "direction": text(value.get("direction", ""), "Direction", 8000, False),
             "notes": text(value.get("notes", ""), "Research notes", 40000, False),
-            "target_seconds": seconds, "beat": beat, "loop": loop, "fps": fps, "workers": workers}
+            "target_seconds": seconds, "beat": beat, "loop": loop, "fps": fps, "workers": workers,
+            "voice": voice, "visual_mode": visual_mode}
 
 
 def load(path, default=None):
@@ -267,13 +274,29 @@ def generate(path, state):
     invalidate(state)
 
 
+def piper_model():
+    configured = os.environ.get("YOUCASH_PIPER_MODEL", "")
+    model = Path(configured).expanduser() if configured else None
+    if (not shutil.which("piper") or not model or not model.is_absolute()
+            or not model.is_file() or not Path(str(model) + ".json").is_file()):
+        return None
+    return model.resolve()
+
+
 def render(path, state, preview):
     b = state["brief"]
     out = path / "media"
     cmd = [sys.executable, str(HERE / "produce_documentary.py"), "--plan", str(path / "plan.json"),
            "--output-dir", str(out), "--fps", "1" if preview else str(b["fps"]), "--workers", str(b["workers"]),
-           "--visual-mode", "rhythm", "--visual-beat", str(b["beat"]), "--visual-loop", str(b["loop"]),
+           "--visual-mode", b.get("visual_mode", "rhythm"), "--visual-beat", str(b["beat"]), "--visual-loop", str(b["loop"]),
            "--no-zip", "--max-tempo-deviation", "0.10"]
+    voice = b.get("voice", "flite")
+    cmd += ["--voice", voice]
+    if voice == "piper":
+        model = piper_model()
+        if model is None:
+            fail("Piper is not configured. Install piper-tts and set YOUCASH_PIPER_MODEL to a licensed absolute .onnx path with its .onnx.json companion. No Flite fallback.")
+        cmd += ["--piper-model", str(model)]
     if preview:
         cmd += ["--preview-scenes", "1"]
     subprocess.run(cmd, check=True)
@@ -378,7 +401,8 @@ def dispatch(root, action, ident, data):
         return {"projects": sorted(entries, key=lambda x: x["updated"], reverse=True),
                 "storage": str(root), "free_bytes": shutil.disk_usage(root).free,
                 "agent_reach": bool(shutil.which("agent-reach")),
-                "local_model": os.environ.get("YOUCASH_OLLAMA_MODEL", "")}
+                "local_model": os.environ.get("YOUCASH_OLLAMA_MODEL", ""),
+                "piper_ready": piper_model() is not None}
     if action == "create":
         b = brief(data)
         ident = str(uuid.uuid4())
@@ -398,7 +422,7 @@ def dispatch(root, action, ident, data):
             fail("This director brief has been registered; use its studio project.")
         if action == "save":
             b = brief(data)
-            if b != state["brief"]:
+            if b != brief(state["brief"]):
                 state["brief"] = b
                 invalidate(state)
                 if (path / "plan.json").exists():
