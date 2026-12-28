@@ -195,11 +195,21 @@ def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps
                 return out
         except (OSError, ValueError, ProductionError):
             pass
-    if visual_mode == "rhythm":
+    if visual_mode in ("rhythm", "motion"):
         graph = rhythm_filters(scene,index,total,directory,offset,seconds,raw_seconds,cues,beat,loop)
         # Keep per-second source graphics cheap. The standard frame rate is
         # applied after layout changes and popups; no timing edits to audio.
-        (directory / "rhythm.ffgraph").write_text(graph + f",fps={fps},format=yuv420p",encoding="utf-8")
+        # The original 1fps layout renderer stays in place. Animate within
+        # its focus windows without moving the audio/caption clock or adding
+        # extra cuts. Mild centered push-in preserves the safe reading area.
+        if visual_mode == "motion" and fps > 1:
+            phase = f"mod(mod(on/{fps}+{offset},{loop}),{beat})/{beat}"
+            graph += (f",zoompan=z='1+0.02*({phase})':"
+                      f"x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
+                      f"d={fps}:s=1280x720:fps={fps}")
+        else:
+            graph += f",fps={fps}"
+        (directory / "rhythm.ffgraph").write_text(graph + ",format=yuv420p",encoding="utf-8")
         video_input = ["-f", "lavfi", "-i", "color=c=0x111F2C:s=1280x720:r=1"]
         video_filter = ["-filter_script:v", "rhythm.ffgraph"]
     else:
@@ -282,7 +292,7 @@ def main(argv=None):
                         help="1 = fast editable storyboard draft; 24/30 = regular video")
     parser.add_argument("--max-tempo-deviation", type=float, default=None, help="Optional maximum natural speech duration deviation from target (e.g. 0.10)")
     parser.add_argument("--preview-scenes", type=int, default=0)
-    parser.add_argument("--visual-mode", choices=["rhythm","static"], default="rhythm")
+    parser.add_argument("--visual-mode", choices=["rhythm","motion","static"], default="rhythm")
     parser.add_argument("--workers",type=int,default=1,help="Parallel scene encoders (1–4); keep low on small laptops")
     parser.add_argument("--visual-beat",type=int,default=3,help="Seconds between focus changes (default 3)")
     parser.add_argument("--visual-loop",type=int,default=20,help="Seconds between layout changes (default 20)")
