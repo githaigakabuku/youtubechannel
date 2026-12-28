@@ -819,7 +819,8 @@
     return {idea:$('#director-idea').value.trim(),direction:$('#director-direction').value.trim(),
       notes:$('#director-notes').value.trim(),target_seconds:Number($('#director-duration').value),
       beat:Number($('#director-beat').value),loop:Number($('#director-loop').value),
-      fps:Number($('#director-fps').value),workers:Number($('#director-workers').value)};
+      fps:Number($('#director-fps').value),workers:Number($('#director-workers').value),
+      voice:$('#director-voice').value,visual_mode:$('#director-visual-mode').value};
   }
   function directorCanLeave(){
     return !(director.briefDirty||director.planDirty)||window.confirm('Discard unsaved Director edits?');
@@ -830,6 +831,8 @@
     form.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=locked||director.planDirty);
     $('#director-new').disabled=director.busy;
     const saved=!!p&&!director.briefDirty;
+    const piperMissing=p?.brief?.voice==='piper'&&!director.summary?.piper_ready;
+    $('#director-voice-status').textContent=director.summary?.piper_ready?'Piper neural voice is configured locally.':'Piper is not configured. Install Piper and set YOUCASH_PIPER_MODEL before starting Studio (see README).';
     $('#director-copy').disabled=director.busy||running;
     $('#director-query').disabled=locked;
     $('#director-research').disabled=locked||!saved||!director.summary?.agent_reach||director.planDirty;
@@ -838,8 +841,8 @@
     $('#director-import').disabled=locked||!saved;
     $('#director-save-plan').disabled=locked||!saved;
     $('#director-approve').disabled=locked||!saved||director.planDirty||!p?.plan||p?.plan_approved;
-    $('#director-preview').disabled=locked||!saved||director.planDirty||!p?.plan||p?.render_ready;
-    $('#director-render').disabled=locked||!saved||director.planDirty||!p?.plan_approved;
+    $('#director-preview').disabled=locked||!saved||piperMissing||director.planDirty||!p?.plan||p?.render_ready;
+    $('#director-render').disabled=locked||!saved||piperMissing||director.planDirty||!p?.plan_approved;
     $('#director-register').disabled=locked||!saved||director.planDirty||!p?.render_ready;
     $('#director-open-studio').hidden=!p?.project_id;
     const thumbLocked=director.busy||running||!saved||director.planDirty||!p?.plan;
@@ -856,6 +859,8 @@
       const b=p?.brief||{idea:'',direction:'',notes:'',target_seconds:600,beat:3,loop:20,fps:24,workers:1};
       for(const [id,k] of Object.entries({idea:'idea',direction:'direction',notes:'notes',duration:'target_seconds',beat:'beat',loop:'loop',fps:'fps',workers:'workers'}))
         $('#director-'+id).value=b[k];
+      $('#director-voice').value=b.voice||(p?'flite':director.summary?.piper_ready?'piper':'flite');
+      $('#director-visual-mode').value=b.visual_mode||(p?'rhythm':'motion');
       $('#director-plan').value=p?.plan?JSON.stringify(p.plan,null,2):'';
       director.briefDirty=false;director.planDirty=false;
     }
