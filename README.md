@@ -382,3 +382,31 @@ does not discard a completed master.
 The default documentary branding and assistant brief now use **Real Questions**
 without a country suffix. Existing local renders and authored stories about
 specific regions are preserved; render again if you want updated branding.
+
+
+### Director narration and motion (optional)
+The documentary producer's existing Piper neural backend is now selectable in
+Director's creative brief. Install Piper locally (for instance in a Python
+virtual environment), obtain a voice model whose license permits your use, and
+keep its `.onnx` and matching `.onnx.json` together. Start the studio in the
+same terminal with Piper on PATH:
+
+```sh
+python3 -m venv ~/.venvs/youcash-voice
+source ~/.venvs/youcash-voice/bin/activate
+python -m pip install piper-tts
+export YOUCASH_PIPER_MODEL="$HOME/voices/your-licensed-voice.onnx"
+cargo run
+```
+
+Select **Piper (local neural)** in Director and save the brief. Missing Piper
+configuration blocks neural rendering rather than silently reverting to Flite.
+Voice changes require a fresh rendered review; narration and caption timing
+are calculated again from the actual audio. Flite remains a selectable
+no-model fallback. The voice model is not included in this repository.
+
+Select **Animated focus** for a subtle camera push-in between the existing
+three-second graphic focus changes and twenty-second layout rotations. This is
+original animated graphics, not stock footage or character animation; normal
+24/30fps renders show the motion, while 1fps storyboard previews show the cuts.
+No external video sources or copyrighted voices are downloaded by the engine.
