@@ -83,3 +83,25 @@ class RhythmTests(unittest.TestCase):
             self.assertGreater(difference(19,20),.04)
             self.assertGreater(difference(39,40),.04)
             self.assertLess(difference(0,1),.02)
+
+    def test_motion_changes_inside_a_beat_without_retiming(self):
+        import tempfile, wave, pathlib, subprocess, json, shutil
+        from produce_documentary import scene_video
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("FFmpeg required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            wav = root/"voice.wav"
+            with wave.open(str(wav), "wb") as out:
+                out.setnchannels(1); out.setsampwidth(2); out.setframerate(16000)
+                out.writeframes(b"\0\0"*(16000*4))
+            scene = {"heading":"Make the next step easier","chapter":"Test","takeaway":"Practice improves with repetition."}
+            path = scene_video(scene, 0, 1, wav, 4, 4, root/"scene", 24, ["motion-test"],
+                               visual_mode="motion", offset=0)
+            probe = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)]))
+            v = next(s for s in probe["streams"] if s["codec_type"]=="video")
+            self.assertEqual((v["width"],v["height"],int(v["nb_frames"])), (1280,720,96))
+            self.assertAlmostEqual(float(probe["format"]["duration"]),4,delta=.12)
+            decoded = subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-map","0:v:0","-vf","scale=160:90,format=rgb24","-f","rawvideo","-"])
+            size=160*90*3
+            self.assertNotEqual(decoded[:size],decoded[48*size:49*size])

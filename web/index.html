@@ -67,7 +67,10 @@
                 <label>Layout rotation (s)<input id="director-loop" type="number" min="2" max="300" value="20" required></label>
                 <label>Frame rate<select id="director-fps"><option value="24">24 FPS</option><option value="30">30 FPS</option><option value="1">1 FPS review</option></select></label>
                 <label>Workers<select id="director-workers"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+                <label>Narrator<select id="director-voice"><option value="flite">Flite (basic / robotic)</option><option value="piper">Piper (local neural)</option></select></label>
+                <label>Visual movement<select id="director-visual-mode"><option value="rhythm">Graphic cuts</option><option value="motion">Animated focus</option></select></label>
               </div>
+              <p id="director-voice-status" class="muted" role="status">Piper uses a locally installed voice model.</p>
               <label class="field-label" for="director-notes">Verified research notes &amp; source links</label><textarea id="director-notes" rows="5" maxlength="40000" placeholder="Books, studies, your own observations, source URLs and the claims they support."></textarea>
               <button type="submit" class="create-button" id="director-save">Save brief</button>
             </form>

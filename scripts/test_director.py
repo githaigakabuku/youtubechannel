@@ -66,6 +66,27 @@ class DirectorTests(unittest.TestCase):
         self.assertFalse(updated["plan_approved"])
         self.assertEqual(updated["plan"]["target_seconds"], 42)
         self.call("register", {"reviewed": True}, ident, ok=False)
+    def test_voice_and_motion_switch(self):
+        self.assertEqual(director.brief(IDEA)["voice"], "flite")
+        self.assertEqual(director.brief(IDEA)["visual_mode"], "rhythm")
+        d = director.dispatch(self.root, "create", None, dict(IDEA, voice="piper", visual_mode="motion"))
+        path = self.root / d["id"]
+        state = director.load(path / "director.json")
+        self.assertEqual(state["brief"]["voice"], "piper")
+        self.assertEqual(state["brief"]["visual_mode"], "motion")
+        with patch.object(director, "piper_model", return_value=None), patch.object(director.subprocess, "run") as run:
+            with self.assertRaisesRegex(director.ProductionError, "No Flite fallback"):
+                director.render(path, state, True)
+            run.assert_not_called()
+        with patch.object(director, "piper_model", return_value=Path("/private/model.onnx")), patch.object(director.subprocess, "run") as run:
+            director.render(path, state, True)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--voice")+1], "piper")
+            self.assertEqual(cmd[cmd.index("--piper-model")+1], "/private/model.onnx")
+            self.assertEqual(cmd[cmd.index("--visual-mode")+1], "motion")
+        self.call("create", dict(IDEA, voice="unknown"), ok=False)
+        self.call("create", dict(IDEA, visual_mode="unknown"), ok=False)
+
     def test_local_model_draft_with_mock(self):
         d = director.dispatch(self.root, "create", None, IDEA)
         p = self.root / d["id"]
