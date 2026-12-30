@@ -11,10 +11,14 @@ from documentary_rhythm import rhythm_windows
 from produce_episode import ProductionError
 
 SETTINGS = ("home", "street", "cafe", "park", "bedroom")
-ACTIONS = ("alone", "phone", "talk", "confront", "leave", "cry", "walk", "meet", "hug", "hold_hands")
+ACTIONS = ("alone", "phone", "talk", "confront", "leave", "cry", "walk", "meet", "hug", "hold_hands", "wait", "sit", "pack", "draw")
+MOODS = ("auto", "warm", "cold", "overcast", "night", "rain", "golden")
+CAMERAS = ("auto", "wide", "medium", "close", "two_shot", "detail", "pan")
+EMOTIONS = ("auto", "calm", "happy", "sad", "shocked", "angry", "worried", "relieved")
+COMPANIONS = ("partner", "friend", "support")
 W, H = 960, 540
 INK = "#26383f"
-COLORS = ("#b65b36", "#3d8783", "#8067a5")
+COLORS = ("#b65b36", "#3d8783", "#8067a5", "#466c9d")
 
 
 def validate_storyboard(scene, required=False):
@@ -29,10 +33,13 @@ def validate_storyboard(scene, required=False):
     previous = 0
     for shot in shots:
         if (not isinstance(shot, dict) or not {"setting", "action"} <= set(shot)
-                or set(shot) - {"setting", "action", "cue", "companion"}
+                or set(shot) - {"setting", "action", "cue", "companion", "mood", "camera", "emotion"}
                 or shot["setting"] not in SETTINGS or shot["action"] not in ACTIONS
-                or shot.get("companion", "partner") not in ("partner", "friend")):
-            raise ProductionError("Each storyboard shot needs a supported setting and action; optional companion is partner/friend")
+                or shot.get("companion", "partner") not in COMPANIONS
+                or shot.get("mood", "auto") not in MOODS
+                or shot.get("camera", "auto") not in CAMERAS
+                or shot.get("emotion", "auto") not in EMOTIONS):
+            raise ProductionError("Invalid storyboard setting, action, companion, mood, camera or emotion")
         if "cue" in shot:
             cue = shot["cue"]
             if type(cue) is not int or not previous < cue <= 1000 or (previous == 0 and cue != 1):
@@ -56,7 +63,7 @@ def pick_shot(shots, cues, raw_seconds, seconds, window):
     return selected
 
 
-def figure(draw, x, y, scale, color, pose, phase, facing=1, identity=0):
+def figure(draw, x, y, scale, color, pose, phase, facing=1, identity=0, emotion="auto"):
     # Coordinates are rig-local, not copied from another animation.
     def pt(a, b):
         return (round(x+a*scale), round(y+b*scale))
@@ -67,17 +74,25 @@ def figure(draw, x, y, scale, color, pose, phase, facing=1, identity=0):
         draw.ellipse([pt(a,b),pt(c,d)], fill=fill, outline=outline, width=max(1,round(width*scale)))
     walking = math.sin(phase*2*math.pi)*25 if pose in ("walk", "leave", "meet") else 0
     bob = -abs(walking)*.13 + 1.8*math.sin(phase*2*math.pi)
+    if emotion == "auto":
+        emotion = {"cry":"sad","phone":"worried","confront":"shocked","leave":"sad","alone":"worried","hug":"relieved","hold_hands":"happy","meet":"happy"}.get(pose,"calm")
     oval((-40,106,40,119), "#d6c8b6")
     # Two legs, articulated arms, round head, distinctive colored torso.
-    line([(0,55),(13+walking,80),(19+walking*1.25,109)], "#364957", 7)
-    line([(0,55),(-13-walking,79),(-19-walking*1.25,109)], "#364957", 7)
-    line([(14+walking*1.25,109),(26+walking*1.25,109)], INK, 8)
-    line([(-14-walking*1.25,109),(-26-walking*1.25,109)], INK, 8)
+    if pose in ("sit","draw"):
+        line([(0,55),(26*facing,57),(29*facing,108)], "#364957", 7)
+        line([(0,55),(9*facing,64),(10*facing,108)], "#364957", 7)
+        line([(24*facing,109),(37*facing,109)],INK,8)
+        line([(7*facing,109),(17*facing,109)],INK,8)
+    else:
+        line([(0,55),(13+walking,80),(19+walking*1.25,109)], "#364957", 7)
+        line([(0,55),(-13-walking,79),(-19-walking*1.25,109)], "#364957", 7)
+        line([(14+walking*1.25,109),(26+walking*1.25,109)], INK, 8)
+        line([(-14-walking*1.25,109),(-26-walking*1.25,109)], INK, 8)
     line([(0,-15),(0,56)], INK, 17)
     line([(0,-6),(0,50)], color, 14)
     line([(-4,10),(4,10)], "#f6e8cf", 2)
-    skin = ("#f6d7ad","#e6bc94","#f2cca6")[identity]
-    hair = ("#39474a","#513b37","#74563d")[identity]
+    skin = ("#f6d7ad","#e6bc94","#f2cca6","#c99872")[identity]
+    hair = ("#39474a","#513b37","#74563d","#30373f")[identity]
     if identity == 1:
         oval((-34,-70+bob,34,-2+bob),hair,INK,3)
     oval((-29,-67+bob,29,-9+bob), skin, INK, 3)
@@ -86,27 +101,41 @@ def figure(draw, x, y, scale, color, pose, phase, facing=1, identity=0):
         draw.polygon([pt(-28,-47+bob),pt(-27,-64+bob),pt(-12,-73+bob),pt(11,-72+bob),pt(28,-61+bob),pt(27,-50+bob),pt(8,-60+bob),pt(-4,-48+bob),pt(-18,-58+bob)],fill=hair)
     elif identity == 1:
         draw.polygon([pt(-29,-45+bob),pt(-30,-63+bob),pt(-13,-72+bob),pt(12,-72+bob),pt(30,-59+bob),pt(29,-42+bob),pt(10,-61+bob),pt(-11,-50+bob)],fill=hair)
-    else:
+    elif identity == 2:
         for hx,hy in ((-23,-62),(-12,-69),(0,-71),(12,-69),(23,-62)):
             oval((hx-10,hy-8+bob,hx+10,hy+8+bob),hair)
+    else:
+        draw.polygon([pt(-29,-49+bob),pt(-25,-68+bob),pt(0,-73+bob),pt(25,-68+bob),pt(29,-49+bob)],fill=hair)
+        oval((-18,-48+bob,-1,-32+bob),None,INK,2)
+        oval((1,-48+bob,18,-32+bob),None,INK,2)
+        line([(-1,-40+bob),(1,-40+bob)],INK,2)
     oval((-20,-31+bob,-12,-27+bob),"#e9a991")
     oval((12,-31+bob,20,-27+bob),"#e9a991")
     blink = (phase % 1) > .94
     eye_y = -40+bob
     for ex in (-8, 9):
-        if blink:
-            line([(ex-3,eye_y),(ex+3,eye_y)], INK, 2)
+        if blink or emotion=="sad":
+            line([(ex-3,eye_y),(ex+3,eye_y+1)], INK, 2)
+        elif emotion=="shocked":
+            oval((ex-5,eye_y-5,ex+5,eye_y+5),"#fff5ea",INK,1)
+            oval((ex-2,eye_y-2,ex+2,eye_y+2),INK)
         else:
             oval((ex-2,eye_y-2,ex+2,eye_y+3), INK)
-    sad = pose in ("cry", "confront", "phone")
-    if sad:
-        line([(-15,-47+bob),(-6,-50+bob)],hair,2)
-        line([(6,-50+bob),(15,-47+bob)],hair,2)
+    if emotion in ("sad","worried","shocked"):
+        line([(-15,-46+bob),(-6,-51+bob)],hair,2)
+        line([(6,-51+bob),(15,-46+bob)],hair,2)
+    elif emotion=="angry":
+        line([(-15,-51+bob),(-5,-45+bob)],hair,3)
+        line([(5,-45+bob),(15,-51+bob)],hair,3)
     else:
         line([(-15,-48+bob),(-6,-48+bob)],hair,2)
         line([(6,-48+bob),(15,-48+bob)],hair,2)
-    if sad:
+    if emotion=="shocked":
+        oval((-5,-30+bob,5,-20+bob),INK)
+    elif emotion in ("sad","worried","angry"):
         line([(-8,-23+bob),(0,-28+bob),(8,-23+bob)], INK, 2)
+    elif emotion=="calm":
+        line([(-6,-25+bob),(6,-25+bob)],INK,2)
     else:
         line([(-8,-28+bob),(0,-23+bob),(8,-28+bob)], INK, 2)
     if pose == "phone":
@@ -119,6 +148,16 @@ def figure(draw, x, y, scale, color, pose, phase, facing=1, identity=0):
         reach = 48 if pose in ("hug","hold_hands") else 35+5*math.sin(phase*2*math.pi)
         line([(0,4),(22*facing,22),(reach*facing,13 if pose!="hold_hands" else 45)])
         line([(0,5),(-17*facing,34),(-23*facing,48)])
+    elif pose in ("pack","draw"):
+        line([(0,4),(-17,28),(-12,42)])
+        line([(0,4),(17,25),(30*facing,42)])
+        if pose=="pack":
+            draw.rounded_rectangle([pt(-31,68),pt(31,102)],radius=max(2,round(scale*5)),fill="#a17c57",outline=INK,width=3)
+            draw.arc([pt(-12,57),pt(12,80)],180,360,fill=INK,width=3)
+        else:
+            draw.polygon([pt(-15,47),pt(34,47),pt(30,66),pt(-20,66)],fill="#fff4df",outline=INK)
+            line([(5,55),(12,50),(20,59),(27,52)],"#92715b",2)
+            line([(26,38),(14,55)],"#8c563b",3)
     elif pose == "cry":
         line([(0,5),(18,15),(14,-20)])
         line([(0,5),(-20,17),(-14,-21)])
@@ -199,12 +238,12 @@ def background(setting):
     return image
 
 
-def frame(setting, action, phase, layout, focus, companion="partner"):
+def frame(setting, action, phase, layout, focus, companion="partner", mood="auto", camera="auto", emotion="auto", progress=0.0):
     from PIL import Image, ImageDraw
     image=background(setting).copy()
     d=ImageDraw.Draw(image)
     # Camera switches: establishing, protagonist close, partner close.
-    duo = action in ("talk","confront","meet","hug","hold_hands")
+    duo = action in ("talk","confront","meet","hug","hold_hands") or (action in ("sit","walk","draw","pack") and companion in ("friend","support"))
     sep = 142 if action in ("hug","hold_hands") else 235
     movement = 30*math.sin(phase*2*math.pi) if action in ("walk","leave") else 0
     x1 = W/2-sep/2 if duo else W/2
@@ -216,7 +255,7 @@ def frame(setting, action, phase, layout, focus, companion="partner"):
         x2 += 25
     if action=="confront":
         d.line((480,195,458,237,486,230,468,270),fill="#c96956",width=6)
-    if setting == "home" and action == "talk":
+    if setting == "home" and action in ("talk","wait"):
         # Two cups on a small table, separate from the character silhouettes.
         d.rounded_rectangle((425,324,535,339),radius=5,fill="#9d7c5d")
         d.rectangle((477,339,485,393),fill="#9d7c5d")
@@ -225,30 +264,25 @@ def frame(setting, action, phase, layout, focus, companion="partner"):
             d.arc((cx+10,307,cx+20,319),270,90,fill="#9d7c5d",width=2)
             shift=math.sin(phase*6.28)*3
             d.arc((cx-4+shift,284,cx+4+shift,300),90,270,fill="#bda98d",width=2)
-    figure(d,x1+movement,222,s,COLORS[0],action,phase,1,0)
+    if action in ("sit","draw"):
+        for cx in ([x1,x2] if duo else [x1]):
+            d.rounded_rectangle((cx-38,305,cx+46,321),radius=4,fill="#a68d70",outline=INK,width=2)
+            d.line((cx-25,321,cx-25,390),fill="#a68d70",width=5)
+            d.line((cx+35,321,cx+35,390),fill="#a68d70",width=5)
+    figure(d,x1+movement,222,s,COLORS[0],action,phase,1,0,emotion)
     if duo:
-        identity=2 if companion=="friend" else 1
-        figure(d,x2,222,s,COLORS[identity],"talk" if action=="confront" else action,phase+.25,-1,identity)
+        identity={"partner":1,"friend":2,"support":3}[companion]
+        figure(d,x2,222,s,COLORS[identity],"talk" if action=="confront" else action,phase+.25,-1,identity,"worried" if action=="confront" else "happy" if action in ("hug","hold_hands","meet") else "calm")
     if action in ("hug","hold_hands"):
         # Small hand-drawn heart that rises and settles with the pose.
         hx,hy=480,126+5*math.sin(phase*6.28)
         d.ellipse((hx-16,hy-13,hx+1,hy+4),fill="#c66e78")
         d.ellipse((hx-1,hy-13,hx+16,hy+4),fill="#c66e78")
         d.polygon([(hx-16,hy-4),(hx+16,hy-4),(hx,hy+17)],fill="#c66e78")
-    # Visible focus changes use camera crops; keep feet/head and caption zone.
-    if focus == "takeaway":
-        crop=(45,15,915,504)
-        image=image.crop(crop).resize((W,H),Image.Resampling.LANCZOS)
-    elif focus == "popup":
-        crop=(25,0,935,512)
-        image=image.crop(crop).resize((W,H),Image.Resampling.LANCZOS)
-    if layout == 1 and focus == "heading":
-        crop=(115,33,845,444)
-        image=image.crop(crop).resize((W,H),Image.Resampling.LANCZOS)
-    elif layout == 2 and focus == "heading":
-        crop=(55,0,905,478)
-        image=image.crop(crop).resize((W,H),Image.Resampling.LANCZOS)
-    return image
+    # Camera movement is bounded inside each beat. Close-up framing preserves the lower caption zone.
+    from story_cinema import cinematic_view
+    return cinematic_view(image, action, phase, layout, focus, mood, camera, progress,
+                          duo, x1+movement, x2)
 
 
 def encode(scene, audio, directory, temporary, seconds, raw_seconds, fps, offset, beat, loop, cues=()):
@@ -277,7 +311,10 @@ def encode(scene, audio, directory, temporary, seconds, raw_seconds, fps, offset
                     wi+=1
                 w=windows[wi]
                 shot=pick_shot(shots,cues,raw_seconds,seconds,w)
-                image=frame(shot["setting"],shot["action"],t/1.8,w.layout,w.focus,shot.get("companion","partner"))
+                image=frame(shot["setting"],shot["action"],t/1.8,w.layout,w.focus,
+                            shot.get("companion","partner"),shot.get("mood","auto"),
+                            shot.get("camera","auto"),shot.get("emotion","auto"),
+                            (t-w.start)/max(1,w.end-w.start))
                 proc.stdin.write(image.tobytes())
             proc.stdin.close()
             code=proc.wait()
