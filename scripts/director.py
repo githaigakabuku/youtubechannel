@@ -251,7 +251,7 @@ def generate(path, state):
         text(outline.get("hook"), "Hook", 100)
         atomic_json(cache / "outline.json", outline)
     if b.get("visual_mode") == "stick":
-        instructions += f" For each scene include storyboard: 1–40 objects with setting in {SETTINGS} and action in {ACTIONS}. Label fictional stories as fiction. "
+        instructions += f" For each scene include storyboard: 1–40 objects with setting in {SETTINGS} and action in {ACTIONS}. Optionally include companion (partner or friend) and cue (one-based spoken chunk index; start at 1, strictly increasing, use on all shots or none). Label fictional stories as fiction. "
     scenes = []
     for i, chapter in enumerate(outline["chapters"]):
         piece = cache / f"chapter-{i:02}.json"
