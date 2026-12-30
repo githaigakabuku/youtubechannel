@@ -130,6 +130,11 @@ class DirectorTests(unittest.TestCase):
         p = self.wait(ident)
         self.assertEqual(p["job"]["status"], "completed", p.get("log"))
         self.assertTrue(p["render_ready"])
+        progress = director.load(self.root / ident / "media" / "progress.json")
+        self.assertEqual(progress["run_id"], p["job"]["run_id"])
+        self.assertEqual(progress["stage"], "ready")
+        self.assertEqual(progress["completed"], progress["total"])
+        self.assertEqual(progress["rendered_seconds"], target)
         self.assertEqual(len(p["thumbnail_set"]["items"]), 3)
         version = p["thumbnail_set"]["version"]
         files = sorted((self.root / ident / "thumbnails" / version).glob("thumbnail-*.jpg"))

@@ -98,3 +98,29 @@
 .director-thumb-card.chosen{border-color:#9ddbc2;background:rgba(157,219,194,.08)}
 .director-thumb-card img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#10121a;border-radius:7px}
 #director-thumb-status{overflow-wrap:anywhere}
+
+/* Local production dashboard — compact, responsive monitoring surface. */
+.production-heading{align-items:center}
+.production-connection{display:flex;align-items:center;gap:9px;margin:0 0 18px;color:#75dcc4;font-size:13px}
+.production-connection::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 12px currentColor}
+.production-connection.production-offline{color:#f4b974}
+.production-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.production-metric{padding:20px;border-radius:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.production-metric>strong{font-size:clamp(26px,3vw,38px);font-variant-numeric:tabular-nums;letter-spacing:-.05em}
+.production-metric small,.production-row small{display:block;color:var(--muted,#9da8bf);font-size:12px;overflow-wrap:anywhere}
+.production-metric progress,.production-row progress{width:100%;height:7px;accent-color:#77d8bf;border:0;border-radius:9px;overflow:hidden;background:#232b3a}
+.production-metric progress::-webkit-progress-bar,.production-row progress::-webkit-progress-bar{background:#232b3a}
+.production-metric progress::-webkit-progress-value,.production-row progress::-webkit-progress-value{background:#77d8bf;border-radius:9px}
+.production-panel{margin-bottom:16px;min-width:0}
+.production-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.production-row{padding:13px 0;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid rgba(160,170,200,.12)}
+.production-row:last-child{border-bottom:0}
+.production-row-top{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+.production-row-top strong{overflow-wrap:anywhere;min-width:0}
+.production-badge{flex-shrink:0;padding:4px 9px;border-radius:20px;background:#263043;color:#d2d9e7;font-size:11px;text-transform:capitalize}
+.production-badge[data-status="running"],.production-badge[data-status="rendering"],.production-badge[data-status="started"]{background:#173c42;color:#82dfd6}
+.production-badge[data-status="completed"],.production-badge[data-status="published"]{background:#183c33;color:#87e6b5}
+.production-badge[data-status="failed"],.production-badge[data-status="interrupted"],.production-badge[data-status="blocked"]{background:#472b32;color:#ffb0a9}
+.production-phase{font-size:13px;color:#b4e4d8;margin-top:4px}
+@media(max-width:1100px){.production-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.production-columns{grid-template-columns:1fr}.production-metrics{gap:8px}.production-metric{padding:13px}.production-heading{align-items:flex-start}}

@@ -6,6 +6,9 @@ No web downloads, paid calls, stock assets, music, approval or publishing.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+import uuid
 import hashlib
 import json
 import math
@@ -311,6 +314,7 @@ def main(argv=None):
     parser.add_argument("--zip-part-mib", type=int, default=0, help="Optional independent split ZIPs of this size (MiB)")
     parser.add_argument("--register", action="store_true", help="Register draft in existing YouCash (rights remain unresolved)")
     parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--progress-id", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     plan = read_plan(args.plan)
     validate_rhythm(args.visual_beat,args.visual_loop)
@@ -337,6 +341,14 @@ def main(argv=None):
     root.mkdir(parents=True, exist_ok=True)
     cache = root / ".chapters"
     cache.mkdir(exist_ok=True)
+    progress_id = args.progress_id or str(uuid.uuid4())
+    progress_lock = threading.Lock()
+    completed, rendered_seconds = 0, 0
+    def progress(stage, count=0, seconds=0, target_seconds=None):
+        atomic_json(root / "progress.json", {"run_id": progress_id, "stage": stage,
+                    "completed": count, "total": len(scenes), "rendered_seconds": seconds,
+                    "target_seconds": target_seconds, "updated_at": int(time.time())})
+    progress("narration")
     sounds, subtitle_lists, lengths = [], [], []
     for i, scene in enumerate(scenes):
         print(f"Speech {i+1}/{len(scenes)}: {scene['heading']}", flush=True)
@@ -344,6 +356,7 @@ def main(argv=None):
         sounds.append(sound)
         subtitle_lists.append(cues)
         lengths.append(length)
+        progress("narration", i+1)
     target = round(sum(lengths)) if args.preview_scenes else plan["target_seconds"]
     if not (2 if args.preview_scenes else 20) <= target <= 3600:
         raise ProductionError("Preview duration must be 2–3600s; full episodes 20–3600s")
@@ -367,11 +380,19 @@ def main(argv=None):
                 captions.append({"text":cue["text"], "start":start, "end":end})
         offset += seconds
 
+    progress("rendering", target_seconds=target)
+
     def render_task(task):
+        nonlocal completed, rendered_seconds
         i,scene,audio,raw,seconds,cues,directory,offset=task
         print(f"Scene {i+1}/{len(scenes)} ({seconds}s)",flush=True)
-        return scene_video(scene,i,len(scenes),audio,seconds,raw,directory,args.fps,visual_signature,
+        video = scene_video(scene,i,len(scenes),audio,seconds,raw,directory,args.fps,visual_signature,
                            visual_mode=args.visual_mode,offset=offset,cues=cues,beat=args.visual_beat,loop=args.visual_loop)
+        with progress_lock:
+            completed += 1
+            rendered_seconds += seconds
+            progress("rendering", completed, rendered_seconds, target)
+        return video
 
     # map preserves chronological order even when jobs finish out of order.
     if args.workers==1:
@@ -379,6 +400,7 @@ def main(argv=None):
     else:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             files=list(pool.map(render_task,tasks))
+    progress("joining", completed, rendered_seconds, target)
     # All paths below cache are internally generated portable names. Relative
     # concat paths allow strict FFmpeg safe mode even in spaces-containing roots.
     listing = root / "chapters.txt"
@@ -405,10 +427,12 @@ def main(argv=None):
         report["project_id"] = register_master(plan, master, captions, target, args.port)
         atomic_json(root / "manifest.json", report)
     if not args.no_zip and (args.zip or args.zip_part_mib or master.stat().st_size >= 20*1024*1024):
+        progress("packaging", completed, rendered_seconds, target)
         paths=package_export(master,[master.with_suffix(".srt"),args.plan.resolve(),root/"manifest.json"],
                              root/(master.stem+"-transfer.zip"),args.zip_part_mib)
         report["transfer_archives"]=[str(p) for p in paths]
         atomic_json(root/"manifest.json",report)
+    progress("ready", completed, rendered_seconds, target)
     print(json.dumps(report, indent=2))
 
 

@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 from documentary_rhythm import validate_rhythm
+from production_status import snapshot
 from thumbnail import render_set, concepts, import_art, select
 from produce_documentary import read_plan, atomic_json, register_master, file_sha
 from produce_episode import ProductionError, read_srt
@@ -296,6 +297,8 @@ def render(path, state, preview):
            "--output-dir", str(out), "--fps", "1" if preview else str(b["fps"]), "--workers", str(b["workers"]),
            "--visual-mode", b.get("visual_mode", "rhythm"), "--visual-beat", str(b["beat"]), "--visual-loop", str(b["loop"]),
            "--no-zip", "--max-tempo-deviation", "0.10"]
+    if state.get("job", {}).get("run_id"):
+        cmd += ["--progress-id", state["job"]["run_id"]]
     voice = b.get("voice", "flite")
     cmd += ["--voice", voice]
     if voice == "piper":
@@ -346,13 +349,13 @@ def worker(root, ident, action, query):
             register(path, state)
         elif action == "thumbnails":
             make_thumbnails(path, state)
-        state["job"] = {"action": action, "status": "completed"}
+        state["job"] = {**state["job"], "action": action, "status": "completed"}
     except BaseException as exc:
         if isinstance(exc, subprocess.CalledProcessError):
             error = "Producer stopped. Inspect the log; fix the plan or retry to reuse cached media."
         else:
             error = str(exc)[:1200] or type(exc).__name__
-        state["job"] = {"action": action, "status": "failed", "error": error}
+        state["job"] = {**state["job"], "action": action, "status": "failed", "error": error}
         print(error, file=sys.stderr, flush=True)
     save(path, state)
 
@@ -375,7 +378,8 @@ def start(root, path, state, action, data, lock):
     if action == "thumbnails":
         state["thumbnail_text"] = concepts(read_plan(path / "plan.json"), data.get("texts"))
     with take_lock(root / ".worker.lock") as global_lock:
-        state["job"] = {"action": action, "status": "running"}
+        state["job"] = {"action": action, "status": "running", "run_id": str(uuid.uuid4()),
+                        "started_at": int(time.time())}
         if action == "register":
             state["registration_attempted"] = True
         if action == "render":
@@ -390,7 +394,7 @@ def start(root, path, state, action, data, lock):
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                                  pass_fds=(lock.fileno(), global_lock.fileno()))
         except OSError as exc:
-            state["job"] = {"action": action, "status": "failed", "error": str(exc)}
+            state["job"] = {**state["job"], "action": action, "status": "failed", "error": str(exc)}
             save(path, state)
             raise
 
@@ -469,13 +473,21 @@ def dispatch(root, action, ident, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["list", "create", "get", "save", "save_plan", "approve_plan",
+    parser.add_argument("action", choices=["production", "list", "create", "get", "save", "save_plan", "approve_plan",
                                          "worker", "select_thumbnail", "import_thumbnail_art", "clear_thumbnail_art", *sorted(ACTIONS)])
     parser.add_argument("--id")
     parser.add_argument("--task", choices=sorted(ACTIONS))
     parser.add_argument("--query", default="")
     args = parser.parse_args()
     try:
+        if args.action == "production":
+            def available_storage():
+                try:
+                    return storage()
+                except ProductionError as exc:
+                    raise OSError(str(exc)) from exc
+            print(json.dumps(snapshot(ROOT, available_storage, current), ensure_ascii=False))
+            return
         root = storage()
         if args.action == "worker":
             worker(root, args.id, args.task, args.query)

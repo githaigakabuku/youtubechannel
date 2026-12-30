@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/production", get(production))
         .route("/api/director", get(list).post(create))
         .route("/api/director/{id}", get(detail))
         .route("/api/director/{id}/{action}", post(action))
@@ -55,6 +56,10 @@ async fn run(s: AppState, action: &'static str, id: Option<String>, input: Value
         Ok(value)
     }).await.map_err(|_| ApiError::internal("Director request interrupted"))??;
     Ok(Json(result))
+}
+
+async fn production(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    run(s, "production", None, json!({})).await
 }
 
 async fn list(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {

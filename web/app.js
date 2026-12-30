@@ -3,7 +3,7 @@
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const esc = (v = '') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const state = { projects: [], assets: [], sources: [], activeProject: '', activeView: 'overview', localMediaRootId: '', localMediaPath: '', selectedSourcePath: '', providerConfigured: null, publishingProject: '', editorProject: '', editorAssets: [], editorRequest: 0, editorReady: false, editorDirty: false, editorRevision: 0, editorSaving: false, candidateLoading: false };
-  const views = ['overview','director','projects','assets','editor','review'];
+  const views = ['overview','production','director','projects','assets','editor','review'];
 
   async function api(path, options = {}) {
     const response = await fetch(path, { headers: { 'Content-Type':'application/json', ...(options.headers || {}) }, ...options });
@@ -20,14 +20,75 @@
     state.activeView = name;
     $$('.view').forEach(v => v.classList.toggle('active-view', v.id === `view-${name}`));
     $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === name));
-    const label = ({overview:'Overview',director:'Director mode',projects:'Projects',assets:'Asset library',editor:'Short builder',review:'Review & export'})[name];
+    const label = ({overview:'Overview',production:'Live production',director:'Director mode',projects:'Projects',assets:'Asset library',editor:'Short builder',review:'Review & export'})[name];
     $('#crumb-current').textContent = label;
+    productionPoll();
     if (name === 'director') loadDirectorList();
     if (name === 'assets') renderAssets();
     if (name === 'editor') prepareEditor();
     if (name === 'review') prepareReview();
     window.location.hash = name;
   }
+  const production = {timer:null, request:null, generation:0};
+  const productionBytes = value => Number.isFinite(value) ? (value / 1073741824).toFixed(1) + ' GiB' : '—';
+  const productionDate = value => {
+    if (!value) return '—';
+    const date = new Date(/^\d+$/.test(String(value)) ? Number(value)*1000 : value);
+    return Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
+  };
+  function productionBar(n, total) {
+    if (!Number.isFinite(n) || !Number.isFinite(total) || total <= 0) return '';
+    return `<progress value="${Math.max(0,Math.min(n,total))}" max="${total}"></progress>`;
+  }
+  function productionMetric(label, data, subtitle='') {
+    const percent = data && data.total ? Math.round(100*data.used/data.total) : null;
+    return `<article class="glass production-metric"><span class="muted">${esc(label)}</span><strong>${percent===null?'—':percent+'%'}</strong>${data?productionBar(data.used,data.total):''}<small>${data?esc(productionBytes(data.used)+' used / '+productionBytes(data.total)+' total'): 'Unavailable'}</small><small>${data?esc(productionBytes(data.available)+' available'):esc(subtitle)}</small></article>`;
+  }
+  const productionEmpty = text => `<div class="timeline-empty">${esc(text)}</div>`;
+  const productionBadge = status => `<span class="production-badge" data-status="${esc(status||'draft')}">${esc(status||'draft')}</span>`;
+  function showProduction(d) {
+    const h=d.host||{};
+    $('#production-metrics').innerHTML = `<article class="glass production-metric"><span class="muted">CPU utilization</span><strong>${Number.isFinite(h.cpu_percent)?h.cpu_percent+'%':'—'}</strong>${productionBar(h.cpu_percent,100)}<small>${esc(h.logical_cpus||'—')} logical CPUs</small><small>Host-wide sample</small></article>`
+      + productionMetric('RAM',h.memory) + productionMetric('Workspace volume',h.workspace_disk) + productionMetric('Director media volume',h.director_disk,'Mount unavailable');
+    $('#production-director').innerHTML = d.director?.length ? d.director.map(row=>{
+      const p=row.progress;
+      const phase=({narration:'Generating narration',rendering:'Rendering scenes',joining:'Joining video',packaging:'Packaging export',ready:'Media ready'})[p?.stage]||'';
+      const counts=p && Number.isFinite(p.completed)&&Number.isFinite(p.total) ? `${p.completed} / ${p.total} ${p.stage==='narration'?'narrated':'rendered'} scenes` : '';
+      const duration=p && Number.isFinite(p.rendered_seconds)&&Number.isFinite(p.target_seconds) ? `${p.rendered_seconds} / ${p.target_seconds} seconds rendered` : '';
+      return `<div class="production-row"><div class="production-row-top"><strong>${esc(row.title)}</strong>${productionBadge(row.status)}</div><small>${esc(row.action||'Not started')} · ${esc(productionDate(row.started_at))}</small>${p?`<div class="production-phase">${esc(phase)} · ${esc(counts)}</div>${productionBar(p.completed,p.total)}<small>${esc(duration)} · ${esc(productionDate(p.updated_at))}</small>`:row.status==='running'?'<small>Waiting for worker telemetry…</small>':''}${row.master_bytes? `<small>Master: ${esc(productionBytes(row.master_bytes))}</small>`:''}</div>`;
+    }).join('') : productionEmpty(d.director_available?'No Director productions yet.':'Director storage unavailable.');
+    $('#production-jobs').innerHTML = d.jobs?.length ? d.jobs.map(j=>`<div class="production-row"><div class="production-row-top"><strong>${esc(j.title)}</strong>${productionBadge(j.status)}</div><small>Started ${esc(productionDate(j.started_at))}</small>${j.finished_at?`<small>Finished ${esc(productionDate(j.finished_at))}</small>`:''}</div>`).join('') : productionEmpty(d.database_available?'No Studio render jobs.':'Studio database unavailable.');
+    $('#production-publishing').innerHTML = d.publishing?.length ? d.publishing.map(j=>`<div class="production-row"><div class="production-row-top"><strong>${esc(j.title)}</strong>${productionBadge(j.status)}</div><small>${esc(j.platform)} · ${esc(productionDate(j.scheduled_at))}</small></div>`).join('') : productionEmpty(d.queue_available?'Nothing in the publishing queue.':'Publishing queue unavailable.');
+    $('#production-activity').innerHTML = d.mcp_activity?.length ? d.mcp_activity.map(e=>`<div class="production-row production-row-top"><div><strong>${esc(e.tool)}</strong><small>${esc(productionDate(e.at))}</small></div>${productionBadge(e.status)}</div>`).join('') : productionEmpty('No MCP activity recorded yet.');
+    $('#production-connection').textContent='Live · Last sample '+productionDate(d.sampled_at)+' · Refreshes every 3 seconds';
+    $('#production-connection').classList.remove('production-offline');
+  }
+  function productionPoll() {
+    clearTimeout(production.timer);
+    production.request?.abort();
+    const generation=++production.generation;
+    if (state.activeView!=='production'||document.hidden) return;
+    const poll=async()=>{
+      const controller=new AbortController();
+      production.request=controller;
+      const timeout=setTimeout(()=>controller.abort(),10000);
+      try {
+        const data=await api('/api/production',{signal:controller.signal,cache:'no-store'});
+        if(generation===production.generation) showProduction(data);
+      } catch(e) {
+        if(generation===production.generation){
+          $('#production-connection').textContent='Connection unavailable · Showing last successful sample, if any.';
+          $('#production-connection').classList.add('production-offline');
+        }
+      } finally {
+        clearTimeout(timeout);
+        if(generation===production.generation) production.timer=setTimeout(poll,3000);
+      }
+    };
+    poll();
+  }
+  $('#production-refresh').addEventListener('click',productionPoll);
+  document.addEventListener('visibilitychange',productionPoll);
   function modal(open) { $('#project-modal').hidden = !open; if (open) setTimeout(() => $('#project-title').focus(), 30); }
   function projectCard(p) {
     const progress = p.status === 'rendering' ? 'RENDERING' : p.approval_status === 'approved' ? 'APPROVED' : p.render_path ? 'REVIEW' : p.timeline ? 'EDITING' : 'DRAFT';
