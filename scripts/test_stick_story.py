@@ -5,8 +5,9 @@ from tempfile import TemporaryDirectory
 
 from produce_documentary import read_plan
 from produce_episode import ProductionError
-from stick_story import frame, validate_storyboard
+from stick_story import frame, validate_storyboard, pick_shot
 from documentary_rhythm import rhythm_windows
+from story_caption_preview import ass_text
 
 class StickStoryTests(unittest.TestCase):
     def test_plan(self):
@@ -17,6 +18,30 @@ class StickStoryTests(unittest.TestCase):
             validate_storyboard({}, required=True)
         with self.assertRaises(ProductionError):
             validate_storyboard({"storyboard":[{"setting":"../../secret","action":"phone"}]}, required=True)
+
+    def test_measured_cues_and_character_identity(self):
+        shots=[{"setting":"home","action":"talk","cue":1},{"setting":"home","action":"phone","cue":2}]
+        validate_storyboard({"storyboard":shots}, required=True)
+        windows=list(rhythm_windows(0,9,3,20))
+        cues=[{"start":0},{"start":4}]
+        self.assertEqual(pick_shot(shots,cues,9,9,windows[0])["action"],"talk")
+        self.assertEqual(pick_shot(shots,cues,9,9,windows[1])["action"],"phone")
+        with self.assertRaises(ProductionError):
+            validate_storyboard({"storyboard":[shots[0],{"setting":"home","action":"phone"}]},required=True)
+        with self.assertRaises(ProductionError):
+            pick_shot(shots,cues[:1],9,9,windows[0])
+        try:
+            import PIL
+        except ImportError:
+            return
+        self.assertNotEqual(frame("park","talk",0,0,"heading","friend").tobytes(),
+                            frame("park","talk",0,0,"heading","partner").tobytes())
+
+    def test_caption_review_groups(self):
+        rendered=ass_text([{"start":0,"end":3,"text":"One two three four five six seven"}],fiction=True)
+        self.assertEqual(rendered.count("Dialogue: 0"),2)
+        self.assertIn("0:00:03.00,Main",rendered)
+        self.assertIn("ORIGINAL FICTIONAL STORY",rendered)
 
     def test_frames_and_cadence(self):
         try:
