@@ -1,0 +1,105 @@
+{
+  "title": "The last cup of tea — an original fictional story",
+  "hook": "The phone lit up. Suddenly, everything he knew felt different.",
+  "target_seconds": 60,
+  "scenes": [
+    {
+      "chapter": "The message",
+      "heading": "A cup for two",
+      "takeaway": "A fictional story about trust, loss and finding a new beginning.",
+      "narration": "Every morning, Eli made two cups of tea, and he always left hers in the same little corner of the table. One evening, his wife's phone lit up beside the kettle. He saw a message that was never meant for him, and suddenly everything felt different. When he asked, she admitted she had been seeing someone else.",
+      "storyboard": [
+        {
+          "setting": "home",
+          "action": "talk",
+          "cue": 1
+        },
+        {
+          "setting": "home",
+          "action": "phone",
+          "cue": 2
+        },
+        {
+          "setting": "home",
+          "action": "confront",
+          "cue": 4
+        }
+      ]
+    },
+    {
+      "chapter": "The empty room",
+      "heading": "The silence afterward",
+      "takeaway": "Leaving the room was the first small decision he could make.",
+      "narration": "Eli walked out without another word, leaving both cups untouched. That night, he sat alone in the bedroom, staring at the wall and remembering the little plans they had made together. He wanted to ask what he had done wrong. Instead, he called a friend and finally told someone how much it hurt.",
+      "storyboard": [
+        {
+          "setting": "street",
+          "action": "leave",
+          "cue": 1
+        },
+        {
+          "setting": "bedroom",
+          "action": "cry",
+          "cue": 2
+        },
+        {
+          "setting": "bedroom",
+          "action": "phone",
+          "cue": 4
+        }
+      ]
+    },
+    {
+      "chapter": "The ordinary days",
+      "heading": "A new routine",
+      "takeaway": "Healing is not a deadline.",
+      "narration": "Weeks turned into months, and the house slowly stopped feeling like a place he needed to escape. He began walking through the park before work. At a tiny cafe, a woman noticed his terrible attempt at drawing a bird. She laughed, then drew an even worse one on the back of a receipt.",
+      "storyboard": [
+        {
+          "setting": "park",
+          "action": "walk",
+          "cue": 1
+        },
+        {
+          "setting": "cafe",
+          "action": "meet",
+          "cue": 3,
+          "companion": "friend"
+        },
+        {
+          "setting": "cafe",
+          "action": "talk",
+          "cue": 4,
+          "companion": "friend"
+        }
+      ]
+    },
+    {
+      "chapter": "The next cup",
+      "heading": "Something worth smiling about",
+      "takeaway": "A new beginning does not erase the past.",
+      "narration": "They started meeting there every Saturday, drawing ridiculous things and talking about whatever came to mind. One morning, she held his hand. He had not forgotten what happened, and nobody could undo it, but the past no longer decided how every day would feel. When she smiled, he realised he was allowed to smile back.",
+      "storyboard": [
+        {
+          "setting": "cafe",
+          "action": "talk",
+          "cue": 1,
+          "companion": "friend"
+        },
+        {
+          "setting": "park",
+          "action": "hold_hands",
+          "cue": 2,
+          "companion": "friend"
+        },
+        {
+          "setting": "park",
+          "action": "hug",
+          "cue": 4,
+          "companion": "friend"
+        }
+      ]
+    }
+  ],
+  "sources": []
+}
