@@ -19,6 +19,7 @@ from documentary_rhythm import validate_rhythm
 from thumbnail import render_set, concepts, import_art, select
 from produce_documentary import read_plan, atomic_json, register_master, file_sha
 from produce_episode import ProductionError, read_srt
+from stick_story import validate_storyboard, SETTINGS, ACTIONS
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -51,8 +52,8 @@ def brief(value):
     visual_mode = value.get("visual_mode", "rhythm")
     if voice not in ("flite", "piper"):
         fail("Choose local Piper or Flite narration")
-    if visual_mode not in ("rhythm", "motion"):
-        fail("Choose graphic cuts or animated motion")
+    if visual_mode not in ("rhythm", "motion", "stick"):
+        fail("Choose graphic cuts, animated motion or stick story")
     return {"idea": text(value.get("idea", ""), "Idea", 8000),
             "direction": text(value.get("direction", ""), "Direction", 8000, False),
             "notes": text(value.get("notes", ""), "Research notes", 40000, False),
@@ -142,13 +143,16 @@ def invalidate(state):
     state.update(plan_approved=False, preview_ready=False, render_ready=False, thumbnail_set=None, thumbnail_text=None, thumbnail_error=None)
 
 
-def validate_plan(path, value, target):
+def validate_plan(path, value, target, visual_mode="rhythm"):
     if not isinstance(value, dict) or value.get("target_seconds") != target:
         fail("Plan target_seconds must match the director brief")
     candidate = path / "plan-check.json"
     try:
         atomic_json(candidate, value)
         normalized = read_plan(candidate)
+        if visual_mode == "stick":
+            for scene in normalized["scenes"]:
+                validate_storyboard(scene, required=True)
         # Keep source references bounded and explicit; URLs are not fetched here.
         sources = normalized.get("sources", [])
         if not isinstance(sources, list) or len(sources) > 100:
@@ -246,6 +250,8 @@ def generate(path, state):
         text(outline.get("title"), "Title", 120)
         text(outline.get("hook"), "Hook", 100)
         atomic_json(cache / "outline.json", outline)
+    if b.get("visual_mode") == "stick":
+        instructions += f" For each scene include storyboard: 1–40 objects with setting in {SETTINGS} and action in {ACTIONS}. Label fictional stories as fiction. "
     scenes = []
     for i, chapter in enumerate(outline["chapters"]):
         piece = cache / f"chapter-{i:02}.json"
@@ -263,13 +269,13 @@ def generate(path, state):
                 fail("Local model returned invalid chapter scenes")
             draft = {"title": outline["title"], "hook": outline["hook"], "target_seconds": b["target_seconds"],
                      "scenes": block["scenes"], "sources": []}
-            validate_plan(path, draft, b["target_seconds"])
+            validate_plan(path, draft, b["target_seconds"], b.get("visual_mode", "rhythm"))
             atomic_json(piece, block)
         scenes.extend(block["scenes"])
     plan = {"title": outline["title"], "hook": outline["hook"], "target_seconds": b["target_seconds"],
             "scenes": scenes, "sources": []}
     # The model may not promote unverified search results to proven sources.
-    plan = validate_plan(path, plan, b["target_seconds"])
+    plan = validate_plan(path, plan, b["target_seconds"], b.get("visual_mode", "rhythm"))
     atomic_json(path / "plan.json", plan)
     invalidate(state)
 
@@ -432,7 +438,7 @@ def dispatch(root, action, ident, data):
                         atomic_json(path / "plan.json", plan)
             save(path, state)
         elif action == "save_plan":
-            plan = validate_plan(path, data.get("plan"), state["brief"]["target_seconds"])
+            plan = validate_plan(path, data.get("plan"), state["brief"]["target_seconds"], state["brief"].get("visual_mode", "rhythm"))
             if plan != load(path / "plan.json"):
                 atomic_json(path / "plan.json", plan)
                 invalidate(state)
@@ -440,7 +446,7 @@ def dispatch(root, action, ident, data):
         elif action == "approve_plan":
             if data.get("approved") is not True or not (path / "plan.json").is_file():
                 fail("Read and approve the plan first")
-            validate_plan(path, load(path / "plan.json"), state["brief"]["target_seconds"])
+            validate_plan(path, load(path / "plan.json"), state["brief"]["target_seconds"], state["brief"].get("visual_mode", "rhythm"))
             state["plan_approved"] = True
             save(path, state)
         elif action == "select_thumbnail":
