@@ -19,7 +19,7 @@ from documentary_rhythm import validate_rhythm
 from thumbnail import render_set, concepts, import_art, select
 from produce_documentary import read_plan, atomic_json, register_master, file_sha
 from produce_episode import ProductionError, read_srt
-from stick_story import validate_storyboard, SETTINGS, ACTIONS
+from stick_story import validate_storyboard, SETTINGS, ACTIONS, MOODS, CAMERAS, EMOTIONS, COMPANIONS
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -251,7 +251,7 @@ def generate(path, state):
         text(outline.get("hook"), "Hook", 100)
         atomic_json(cache / "outline.json", outline)
     if b.get("visual_mode") == "stick":
-        instructions += f" For each scene include storyboard: 1–40 objects with setting in {SETTINGS} and action in {ACTIONS}. Optionally include companion (partner or friend) and cue (one-based spoken chunk index; start at 1, strictly increasing, use on all shots or none). Label fictional stories as fiction. "
+        instructions += f" For each scene include storyboard: 1–40 objects with setting in {SETTINGS} and action in {ACTIONS}. Optionally include companion in {COMPANIONS}, mood in {MOODS}, camera in {CAMERAS}, emotion in {EMOTIONS}, and cue (one-based spoken chunk index; start at 1, strictly increasing, use on all shots or none). Label fictional stories as fiction. "
     scenes = []
     for i, chapter in enumerate(outline["chapters"]):
         piece = cache / f"chapter-{i:02}.json"
