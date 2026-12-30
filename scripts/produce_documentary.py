@@ -199,7 +199,7 @@ def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps
             pass
     if visual_mode == "stick":
         temporary = directory / "scene-tmp.mp4"
-        encode_stick_story(scene, audio, directory, temporary, seconds, raw_seconds, fps, offset, beat, loop)
+        encode_stick_story(scene, audio, directory, temporary, seconds, raw_seconds, fps, offset, beat, loop, cues)
         if abs(duration(temporary) - seconds) > 0.12:
             raise ProductionError("Stick scene duration mismatch")
         temporary.replace(out)
