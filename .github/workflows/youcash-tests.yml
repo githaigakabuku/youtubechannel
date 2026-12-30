@@ -23,8 +23,11 @@ jobs:
         run: node --check web/app.js
       - name: Run existing and new Rust tests
         run: cargo test --locked
-      - name: Check local episode producer
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check local episode producer (including Pillow animation tests)
+        run: |
+          python3 -m venv /tmp/youcash-ci
+          /tmp/youcash-ci/bin/python -m pip install pillow
+          /tmp/youcash-ci/bin/python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build local studio
         run: cargo build --locked
       - name: Preserve tested Linux studio
