@@ -70,6 +70,8 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(Handler.calls[-1], (f"/api/director/{ID}/save_plan", {"plan": {"target_seconds": 208}}))
 
     def test_read_and_render_routes(self):
+        self.studio.call("production_status", {})
+        self.assertEqual(Handler.calls[-1], ("/api/production", None))
         for name, path in [
             ("director_get", f"/api/director/{ID}"),
             ("studio_project", f"/api/projects/{ID}"),
