@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from production_status import record_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 2 * 1024 * 1024
@@ -70,6 +71,7 @@ def director(name, description, fields=None, required=None, **kw):
     tool(name, description, {"id": ID, **(fields or {})}, ["id", *(required or [])], **kw)
 
 
+tool("production_status", "Read live host CPU, RAM, disk, render stages, publishing queue and recent MCP activity.", read=True)
 tool("studio_status", "Check YouCash health, local disk and Piper readiness.", read=True)
 tool("director_list", "List existing Director episodes; reuse instead of duplicating.", read=True)
 director("director_get", "Read the episode, plan, research, job progress, and render readiness.", read=True)
@@ -170,6 +172,8 @@ class Studio:
         ident = args.get("id")
         d = f"/api/director/{ident}"
         p = f"/api/projects/{ident}"
+        if name == "production_status":
+            return self.request("/api/production")
         if name == "studio_status":
             summary = self.request("/api/director")
             return {"health": self.request("/health"), "workspace": self.request("/api/workspace"),
@@ -260,6 +264,10 @@ def response(studio, request):
         elif method == "tools/list":
             result = {"tools": list(TOOLS.values())}
         elif method == "tools/call":
+            name = params.get("name")
+            audit = isinstance(name, str) and name in TOOLS and name != "production_status"
+            if audit:
+                record_mcp(ROOT, name, "started")
             try:
                 name = params.get("name")
                 if not isinstance(name, str):
@@ -272,6 +280,8 @@ def response(studio, request):
                 result = {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
             except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
                 result = {"isError": True, "content": [{"type": "text", "text": "Local operation failed. Inspect Studio before retrying."}]}
+            if audit:
+                record_mcp(ROOT, name, "failed" if result.get("isError") else "completed")
         else:
             return {**out, "error": {"code": -32601, "message": "Method not found"}}
         return {**out, "result": result}
