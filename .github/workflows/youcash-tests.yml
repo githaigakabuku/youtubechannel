@@ -23,8 +23,11 @@ jobs:
         run: node --check web/app.js
       - name: Run existing and new Rust tests
         run: cargo test --locked
-      - name: Check local episode producer
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check local episode producer (including Pillow animation tests)
+        run: |
+          python3 -m venv /tmp/youcash-ci
+          /tmp/youcash-ci/bin/python -m pip install pillow
+          /tmp/youcash-ci/bin/python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build local studio
         run: cargo build --locked
       - name: Preserve tested Linux studio
@@ -33,3 +36,62 @@ jobs:
           name: youcash-linux
           path: target/debug/youcash
           retention-days: 7
+
+  cinematic-render-smoke:
+    # One-off integration benchmark for this feature PR, not a render farm.
+    if: github.event_name == 'pull_request' && github.head_ref == 'stick-story-cinematic-camera'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install local rendering dependencies
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python3 -m venv /tmp/youcash-cinema
+          /tmp/youcash-cinema/bin/python -m pip install --no-cache-dir piper-tts==1.9.3 pillow
+          mkdir -p /tmp/youcash-voice
+          model=en_GB-northern_english_male-medium
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/northern_english_male/medium
+          for f in "$model.onnx" "$model.onnx.json" MODEL_CARD; do
+            curl -fL --retry 2 --max-time 120 "$base/$f" -o "/tmp/youcash-voice/$f"
+          done
+          grep -q 'rdh base model' /tmp/youcash-voice/MODEL_CARD
+      - name: Render and validate five-minute integration sample
+        run: |
+          source /tmp/youcash-cinema/bin/activate
+          python3 scripts/produce_documentary.py --plan scripts/example-stick-story-five-minute.json \
+            --output-dir /tmp/youcash-smoke --visual-mode stick --voice piper \
+            --piper-model /tmp/youcash-voice/en_GB-northern_english_male-medium.onnx \
+            --fps 24 --workers 2 --max-tempo-deviation .10 --no-zip
+          python3 scripts/story_caption_preview.py --master /tmp/youcash-smoke/documentary.mp4 \
+            --captions /tmp/youcash-smoke/documentary.srt --output /tmp/youcash-smoke/review.mp4 --fiction
+          python3 - <<'PY'
+          import json, pathlib, subprocess, zipfile
+          root=pathlib.Path('/tmp/youcash-smoke')
+          manifest=json.loads((root/'manifest.json').read_text())
+          assert manifest['duration_seconds']==300 and manifest['voice']=='piper'
+          for name in ('documentary.mp4','review.mp4'):
+              out=subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration:stream=codec_type,width,height','-of','json',str(root/name)])
+              data=json.loads(out)
+              assert abs(float(data['format']['duration'])-300)<.2
+              assert any(s['codec_type']=='video' and s['width']==1280 and s['height']==720 for s in data['streams'])
+              assert any(s['codec_type']=='audio' for s in data['streams'])
+          with zipfile.ZipFile('/tmp/YouCash-Cinematic-Five-Minute.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2) as z:
+              for name in ('documentary.mp4','review.mp4','documentary.srt','manifest.json'):
+                  z.write(root/name,name)
+              z.write('scripts/example-stick-story-five-minute.json','episode-plan.json')
+              z.write('/tmp/youcash-voice/MODEL_CARD','Piper-voice-model-card.txt')
+              z.writestr('README.txt','Original fictional story. Integration benchmark, not approved for publication. Review.mp4 has approximate animated phrase captions; documentary.mp4 is clean. Piper model card included; source https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/northern_english_male/medium')
+          with zipfile.ZipFile('/tmp/YouCash-Cinematic-Five-Minute.zip') as z:
+              assert z.testzip() is None
+          PY
+      - name: Preserve tested video sample
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouCash-Cinematic-Five-Minute
+          path: /tmp/YouCash-Cinematic-Five-Minute.zip
+          retention-days: 7
+          if-no-files-found: error

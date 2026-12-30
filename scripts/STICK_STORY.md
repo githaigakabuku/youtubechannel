@@ -46,3 +46,20 @@ python3 scripts/story_caption_preview.py --master workspace/inbox/stick-test/doc
   --captions workspace/inbox/stick-test/documentary.srt \
   --output workspace/inbox/stick-test/review.mp4 --fiction
 ```
+
+## Cinematic mode
+
+The existing stick visual mode now optionally accepts mood, camera and emotion per shot. The global beat clock still controls cuts and layout changes; cameras smoothly move inside each beat. The protagonist keeps their established colors, and companion "support" is a separate blue character. New actions: wait, sit, pack, draw. Moods: auto, warm, cold, overcast, night, rain, golden. Cameras: auto, wide, medium, close, two_shot, detail, pan. Emotions: auto, calm, happy, sad, shocked, angry, worried, relieved. Phone inserts are original graphic notifications. All values are validated. The renderer retains the exact existing Piper narration, chapter cache, and publishing approval workflow.
+
+Five-minute story plan: `scripts/example-stick-story-five-minute.json` (1,141 words; target 300 seconds; actual natural voice duration must be verified). Render using your existing Piper environment:
+
+```bash
+python3 scripts/produce_documentary.py --plan scripts/example-stick-story-five-minute.json \\
+ --output-dir workspace/inbox/cinematic-five --visual-mode stick --voice piper \\
+ --piper-model "$YOUCASH_PIPER_MODEL" --fps 24 --workers 2 \\
+ --max-tempo-deviation .10 --zip
+python3 scripts/story_caption_preview.py --master workspace/inbox/cinematic-five/documentary.mp4 \\
+ --captions workspace/inbox/cinematic-five/documentary.srt --output workspace/inbox/cinematic-five/review.mp4 --fiction
+```
+
+If the natural speech exceeds the tolerance, adjust narration length instead of forcing tempo. The completed render and captioned review are separate. Do not double-burn captions.

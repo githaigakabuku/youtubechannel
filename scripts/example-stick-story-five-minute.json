@@ -1,0 +1,600 @@
+{
+  "title": "Two cups of tea — an original fictional story",
+  "hook": "He made her a cup of tea. Then a message changed everything.",
+  "target_seconds": 300,
+  "scenes": [
+    {
+      "chapter": "The promise",
+      "heading": "The extra key",
+      "takeaway": "The promise felt easy while things were good.",
+      "narration": "The night Mara gave Eli a key to her apartment, she asked him to promise one thing. If something ever changed between them, she wanted him to tell her before she found out from somebody else. He laughed, not because the request was funny, but because he could not imagine that day coming. They were twenty nine, broke, and convinced the future was something they could build together. Their apartment was small enough that the kettle could wake them from the bedroom. Every Friday, they took turns choosing dinner, and every Sunday, they walked to the same park. Eli thought those little rituals meant their marriage was safe.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "home",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "two_shot",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "home",
+          "action": "hold_hands",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 4,
+          "setting": "home",
+          "action": "hug",
+          "mood": "warm",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 6,
+          "setting": "home",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 7,
+          "setting": "park",
+          "action": "walk",
+          "mood": "warm",
+          "camera": "pan",
+          "companion": "partner"
+        }
+      ]
+    },
+    {
+      "chapter": "The distance",
+      "heading": "Two cups, one untouched",
+      "takeaway": "The distance arrived in ordinary moments.",
+      "narration": "Months later, the rituals began to disappear, one by one. Mara came home late on Friday, and Eli left her dinner on the counter with a note. On Sunday she was tired, so he walked alone, returning with flowers he thought might make her smile. She said thank you without looking up from her phone. He made excuses in his head because excuses were easier than asking a question he did not want answered. Perhaps work was stressful, perhaps she needed time, perhaps he was imagining things. Then one evening, while he stood beside the window, she whispered into the phone and laughed in a way he had not heard for months.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "home",
+          "action": "alone",
+          "mood": "overcast",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "home",
+          "action": "wait",
+          "mood": "overcast",
+          "camera": "medium",
+          "companion": "partner"
+        },
+        {
+          "cue": 3,
+          "setting": "park",
+          "action": "walk",
+          "mood": "overcast",
+          "camera": "pan",
+          "companion": "partner"
+        },
+        {
+          "cue": 4,
+          "setting": "home",
+          "action": "phone",
+          "mood": "overcast",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 5,
+          "setting": "home",
+          "action": "alone",
+          "mood": "overcast",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 7,
+          "setting": "home",
+          "action": "phone",
+          "mood": "night",
+          "camera": "detail",
+          "companion": "partner"
+        }
+      ]
+    },
+    {
+      "chapter": "The discovery",
+      "heading": "The message",
+      "takeaway": "He deserved an honest answer.",
+      "narration": "The next morning, Eli was making tea when Mara went into the shower and left her phone beside the kettle. A notification appeared across the screen, only one sentence, but it was enough to make his stomach drop. He did not open the phone, or read a thread, or try to collect evidence. He stood there until the water stopped running, then asked her who the message was from. For a moment, she looked past him, searching for somewhere to put her hands. Then she admitted she had been seeing another person for several months. In that instant, Eli understood that all those Fridays had been telling him a story he had refused to hear.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "home",
+          "action": "wait",
+          "mood": "warm",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "home",
+          "action": "phone",
+          "mood": "cold",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 3,
+          "setting": "home",
+          "action": "phone",
+          "mood": "cold",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 4,
+          "setting": "home",
+          "action": "confront",
+          "mood": "cold",
+          "camera": "two_shot",
+          "companion": "partner"
+        },
+        {
+          "cue": 5,
+          "setting": "home",
+          "action": "confront",
+          "mood": "cold",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 7,
+          "setting": "home",
+          "action": "alone",
+          "mood": "cold",
+          "camera": "medium",
+          "companion": "partner"
+        }
+      ]
+    },
+    {
+      "chapter": "The door",
+      "heading": "Leaving without a speech",
+      "takeaway": "He did not need a perfect final sentence.",
+      "narration": "Mara began explaining, but Eli could barely follow the words. He wanted an answer that would put the old life back together, and every explanation seemed to take another piece away. For a moment, he considered saying something cruel, just to make her feel a fraction of what he felt. Instead, he asked for space and put a few clothes into a bag. He left the apartment without slamming the door. Outside, the city was doing exactly what it always did. People were buying bread, missing buses, and arguing about the weather. He hated how ordinary the world looked when his own world had just become unrecognisable.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "home",
+          "action": "confront",
+          "mood": "cold",
+          "camera": "two_shot",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "home",
+          "action": "cry",
+          "mood": "cold",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 4,
+          "setting": "bedroom",
+          "action": "pack",
+          "mood": "night",
+          "camera": "medium",
+          "companion": "partner"
+        },
+        {
+          "cue": 5,
+          "setting": "home",
+          "action": "leave",
+          "mood": "night",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 6,
+          "setting": "street",
+          "action": "walk",
+          "mood": "night",
+          "camera": "pan",
+          "companion": "partner"
+        },
+        {
+          "cue": 8,
+          "setting": "street",
+          "action": "alone",
+          "mood": "night",
+          "camera": "close",
+          "companion": "partner"
+        }
+      ]
+    },
+    {
+      "chapter": "The silence",
+      "heading": "A friend answers",
+      "takeaway": "Company can matter more than advice.",
+      "narration": "He called his friend Noah from a bench outside the station. Noah did not tell him to be strong, and he did not offer a speech about how everything happened for a reason. He simply asked where Eli was, then showed up twenty minutes later with two sandwiches. They sat together while the rain fell, and Eli tried to tell him the story from the beginning. Every time he lost his place, Noah waited. When Eli finally stopped talking, Noah said that he could stay at his place for as long as he needed. It was the first time that day that Eli felt like he did not have to work out his entire life before sunset.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "park",
+          "action": "phone",
+          "mood": "rain",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "park",
+          "action": "wait",
+          "mood": "rain",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 3,
+          "setting": "park",
+          "action": "meet",
+          "mood": "rain",
+          "camera": "two_shot",
+          "companion": "support"
+        },
+        {
+          "cue": 4,
+          "setting": "park",
+          "action": "sit",
+          "mood": "rain",
+          "camera": "medium",
+          "companion": "support"
+        },
+        {
+          "cue": 5,
+          "setting": "park",
+          "action": "talk",
+          "mood": "rain",
+          "camera": "close",
+          "companion": "support"
+        },
+        {
+          "cue": 6,
+          "setting": "park",
+          "action": "talk",
+          "mood": "rain",
+          "camera": "two_shot",
+          "companion": "support"
+        },
+        {
+          "cue": 7,
+          "setting": "park",
+          "action": "sit",
+          "mood": "warm",
+          "camera": "wide",
+          "companion": "support"
+        }
+      ]
+    },
+    {
+      "chapter": "The ordinary work",
+      "heading": "Learning to be alone",
+      "takeaway": "Small routines help him rebuild a life.",
+      "narration": "The next weeks were not a montage of improvement. There were mornings when Eli woke up and forgot what had happened for a few beautiful seconds. Then he remembered, and getting out of bed felt like an argument with gravity. Some days he worked, cooked dinner, and managed to laugh at the television. Other days he could only make a cup of tea and wash the dishes. He stopped checking Mara's social profiles, because each new photograph sent him back into the same loop of questions. Noah helped him move into a little apartment of his own. Slowly, the space began to feel less like a waiting room and more like a place where he could live.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "bedroom",
+          "action": "sit",
+          "mood": "night",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "bedroom",
+          "action": "cry",
+          "mood": "cold",
+          "camera": "close",
+          "companion": "partner"
+        },
+        {
+          "cue": 4,
+          "setting": "home",
+          "action": "wait",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 5,
+          "setting": "home",
+          "action": "alone",
+          "mood": "overcast",
+          "camera": "medium",
+          "companion": "partner"
+        },
+        {
+          "cue": 6,
+          "setting": "home",
+          "action": "phone",
+          "mood": "cold",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 7,
+          "setting": "home",
+          "action": "pack",
+          "mood": "warm",
+          "camera": "wide",
+          "companion": "support"
+        },
+        {
+          "cue": 8,
+          "setting": "home",
+          "action": "alone",
+          "mood": "warm",
+          "camera": "pan",
+          "companion": "partner"
+        }
+      ]
+    },
+    {
+      "chapter": "The cafe",
+      "heading": "A terrible drawing",
+      "takeaway": "A stranger is not a cure, but a conversation can be a beginning.",
+      "narration": "On a Saturday in spring, Eli wandered into a cafe because it was raining too hard to finish his walk. He sat at a table and drew a bird on the back of a receipt, the worst bird anyone had ever seen. A woman at the next table leaned over and asked whether it was a pigeon or a potato. Eli looked at his drawing, admitted that he was not sure, and laughed. Her name was June, and before leaving she drew a potato with wings on another receipt. She did not ask for his number, and he did not ask for hers. They simply smiled, went their separate ways, and met by accident the following week.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "cafe",
+          "action": "walk",
+          "mood": "rain",
+          "camera": "wide",
+          "companion": "partner"
+        },
+        {
+          "cue": 2,
+          "setting": "cafe",
+          "action": "draw",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "partner"
+        },
+        {
+          "cue": 3,
+          "setting": "cafe",
+          "action": "meet",
+          "mood": "warm",
+          "camera": "two_shot",
+          "companion": "friend"
+        },
+        {
+          "cue": 4,
+          "setting": "cafe",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "close",
+          "companion": "friend"
+        },
+        {
+          "cue": 5,
+          "setting": "cafe",
+          "action": "draw",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 6,
+          "setting": "cafe",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "medium",
+          "companion": "friend"
+        },
+        {
+          "cue": 7,
+          "setting": "cafe",
+          "action": "leave",
+          "mood": "warm",
+          "camera": "pan",
+          "companion": "friend"
+        }
+      ]
+    },
+    {
+      "chapter": "The honesty",
+      "heading": "A different kind of promise",
+      "takeaway": "Honesty does not make someone else responsible for his pain.",
+      "narration": "Over time, the cafe became a place Eli looked forward to visiting. June was curious about the world and very serious about improving her terrible artwork. They talked about books neither of them had finished, and about the things they wanted to do before they grew old. Eventually, Eli told her about his marriage, not every detail, just enough to explain why he sometimes became quiet when a phone rang. June listened, then said that she was sorry he had been hurt. She did not promise never to hurt him, because she knew nobody could honestly guarantee that. Instead, she promised to tell him if her feelings changed, and asked him to do the same for her.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "cafe",
+          "action": "meet",
+          "mood": "warm",
+          "camera": "wide",
+          "companion": "friend"
+        },
+        {
+          "cue": 2,
+          "setting": "cafe",
+          "action": "draw",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 3,
+          "setting": "cafe",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "two_shot",
+          "companion": "friend"
+        },
+        {
+          "cue": 4,
+          "setting": "cafe",
+          "action": "talk",
+          "mood": "overcast",
+          "camera": "close",
+          "companion": "friend"
+        },
+        {
+          "cue": 5,
+          "setting": "cafe",
+          "action": "sit",
+          "mood": "warm",
+          "camera": "medium",
+          "companion": "friend"
+        },
+        {
+          "cue": 7,
+          "setting": "cafe",
+          "action": "hold_hands",
+          "mood": "warm",
+          "camera": "detail",
+          "companion": "friend"
+        }
+      ]
+    },
+    {
+      "chapter": "The invitation",
+      "heading": "A Saturday without fear",
+      "takeaway": "A new life does not have to resemble the old one.",
+      "narration": "One Saturday, June asked if Eli wanted to come to the park with her. He almost said no, because the park was full of memories he had been trying to avoid. Then he realised that a park was only a place, not a monument to his marriage. They walked slowly, stopped for ice cream, and laughed when June tried to take a photograph of a squirrel and missed it completely. On the way home, she slipped her hand into his. He felt the old fear arrive for a second, then let it pass without trying to hide it. He told her he liked spending time with her, and she told him she felt the same.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "park",
+          "action": "meet",
+          "mood": "golden",
+          "camera": "wide",
+          "companion": "friend"
+        },
+        {
+          "cue": 2,
+          "setting": "park",
+          "action": "wait",
+          "mood": "overcast",
+          "camera": "close",
+          "companion": "friend"
+        },
+        {
+          "cue": 3,
+          "setting": "park",
+          "action": "walk",
+          "mood": "golden",
+          "camera": "pan",
+          "companion": "friend"
+        },
+        {
+          "cue": 4,
+          "setting": "park",
+          "action": "phone",
+          "mood": "golden",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 5,
+          "setting": "park",
+          "action": "hold_hands",
+          "mood": "golden",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 6,
+          "setting": "park",
+          "action": "hold_hands",
+          "mood": "golden",
+          "camera": "close",
+          "companion": "friend"
+        },
+        {
+          "cue": 7,
+          "setting": "park",
+          "action": "hug",
+          "mood": "golden",
+          "camera": "two_shot",
+          "companion": "friend"
+        }
+      ]
+    },
+    {
+      "chapter": "The last cup",
+      "heading": "Two cups again",
+      "takeaway": "He can have a future without pretending the past never happened.",
+      "narration": "Much later, on a quiet morning, Eli made two cups of tea. He placed one beside the window and waited for June to wake up. The routine looked almost like the one he used to have, but this time he understood something he had missed before. Love was not a promise that life would never become difficult, or an agreement to keep pretending when something was wrong. It was the small decision to be present, to listen, and to speak honestly even when it was uncomfortable. When June woke up, she smiled at the cup and asked where he wanted to go that day. Eli smiled back, because for once the future did not frighten him.",
+      "storyboard": [
+        {
+          "cue": 1,
+          "setting": "home",
+          "action": "wait",
+          "mood": "golden",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 2,
+          "setting": "home",
+          "action": "alone",
+          "mood": "golden",
+          "camera": "wide",
+          "companion": "friend"
+        },
+        {
+          "cue": 3,
+          "setting": "home",
+          "action": "alone",
+          "mood": "warm",
+          "camera": "close",
+          "companion": "friend"
+        },
+        {
+          "cue": 4,
+          "setting": "home",
+          "action": "talk",
+          "mood": "warm",
+          "camera": "two_shot",
+          "companion": "friend"
+        },
+        {
+          "cue": 5,
+          "setting": "home",
+          "action": "hold_hands",
+          "mood": "golden",
+          "camera": "detail",
+          "companion": "friend"
+        },
+        {
+          "cue": 6,
+          "setting": "home",
+          "action": "meet",
+          "mood": "golden",
+          "camera": "medium",
+          "companion": "friend"
+        },
+        {
+          "cue": 7,
+          "setting": "home",
+          "action": "hug",
+          "mood": "golden",
+          "camera": "close",
+          "companion": "friend"
+        }
+      ]
+    }
+  ],
+  "sources": []
+}

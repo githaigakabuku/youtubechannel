@@ -43,6 +43,33 @@ class StickStoryTests(unittest.TestCase):
         self.assertIn("0:00:03.00,Main",rendered)
         self.assertIn("ORIGINAL FICTIONAL STORY",rendered)
 
+    def test_cinematic_plan_and_visuals(self):
+        from produce_documentary import speech_chunks
+        plan=read_plan(Path(__file__).with_name("example-stick-story-five-minute.json"))
+        self.assertEqual(plan["target_seconds"],300)
+        for scene in plan["scenes"]:
+            validate_storyboard(scene,required=True)
+            self.assertLessEqual(scene["storyboard"][-1]["cue"],len(speech_chunks(scene["narration"])))
+        with self.assertRaises(ProductionError):
+            validate_storyboard({"storyboard":[{"setting":"home","action":"phone","camera":"arbitrary"}]},required=True)
+        try:
+            import PIL
+        except ImportError:
+            self.skipTest("Optional Pillow not installed")
+        samples=[
+            frame("home","phone",.2,0,"heading",mood="cold",camera="detail"),
+            frame("bedroom","cry",.2,0,"heading",mood="night",camera="close"),
+            frame("park","sit",.4,0,"heading","support","rain","medium"),
+            frame("park","hold_hands",.4,0,"heading","friend","golden","two_shot"),
+            frame("cafe","draw",.4,0,"heading","friend","warm","detail"),
+            frame("bedroom","pack",.4,0,"heading","partner","cold","medium"),
+        ]
+        self.assertTrue(all(i.size==(960,540) for i in samples))
+        self.assertEqual(len(set(i.tobytes() for i in samples)),len(samples))
+        a=frame("park","walk",.4,0,"heading",camera="pan",progress=0)
+        b=frame("park","walk",.4,0,"heading",camera="pan",progress=1)
+        self.assertNotEqual(a.tobytes(),b.tobytes())
+
     def test_frames_and_cadence(self):
         try:
             import PIL
