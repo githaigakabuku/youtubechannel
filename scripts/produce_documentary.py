@@ -332,7 +332,7 @@ def main(argv=None):
     audio_signature = [AUDIO_REVISION, run(["ffmpeg", "-version"]).splitlines()[0], args.voice,
                  file_sha(model) if args.voice == "piper" else None,
                  file_sha(model_config) if model_config and model_config.is_file() else None]
-    visual_signature = [file_sha(Path(__file__)),file_sha(Path(__file__).with_name("documentary_rhythm.py")),file_sha(Path(__file__).with_name("stick_story.py")),audio_signature]
+    visual_signature = [file_sha(Path(__file__)),file_sha(Path(__file__).with_name("documentary_rhythm.py")),file_sha(Path(__file__).with_name("stick_story.py")),file_sha(Path(__file__).with_name("story_cinema.py")),audio_signature]
     root = args.output_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     cache = root / ".chapters"
