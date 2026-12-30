@@ -51,7 +51,7 @@ BRIEF = field("object", properties={
     "loop": field("number", minimum=12, maximum=60),
     "fps": field("integer", enum=[24, 30]), "workers": field("integer", minimum=1, maximum=4),
     "voice": field("string", enum=["piper", "flite"]),
-    "visual_mode": field("string", enum=["motion", "rhythm"]),
+    "visual_mode": field("string", enum=["motion", "rhythm", "stick"]),
 }, required=["idea", "target_seconds"], additionalProperties=False)
 TOOLS = {}
 
@@ -75,7 +75,7 @@ tool("director_list", "List existing Director episodes; reuse instead of duplica
 director("director_get", "Read the episode, plan, research, job progress, and render readiness.", read=True)
 tool("director_create", "Create a new local creative brief, defaulting to Piper, animated focus, 3-second beats and 20-second layout rotation. Research independently first; do not duplicate existing episodes.", {"brief": BRIEF}, ["brief"])
 director("director_save_brief", "Replace a draft brief. Changes invalidate existing plan approval and media; use only when revision is needed.", {"brief": BRIEF}, ["brief"])
-director("director_save_plan", "Save researched original documentary JSON. Must match brief target_seconds; scenes have chapter, heading, takeaway and narration; sources have verified title, url, notes.", {"plan": OBJ}, ["plan"])
+director("director_save_plan", "Save researched original documentary JSON. Must match brief target_seconds; scenes have chapter, heading, takeaway and narration; sources have verified title, url, notes. For stick visual mode each scene requires storyboard shots with setting (home, street, cafe, park, bedroom) and action (alone, phone, talk, confront, leave, cry, walk, meet, hug, hold_hands). Label fictional stories as fiction.", {"plan": OBJ}, ["plan"])
 director("director_preview", "Start a low-cost first-scene review render. Poll director_get; do not assume completion.")
 director("director_render", "Start the full local documentary render. Existing exact script approval is required. Poll director_get.")
 director("director_thumbnails", "Generate three original thumbnails; replacing a set clears its selection.", {"texts": field("array", items=TEXT, minItems=3, maxItems=3)})
