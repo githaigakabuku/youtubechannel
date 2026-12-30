@@ -20,6 +20,7 @@ import wave
 from produce_episode import YouCash, ProductionError, safe_id, required_text
 from documentary_rhythm import rhythm_filters, validate_rhythm
 from package_export import package_export
+from stick_story import validate_storyboard, encode as encode_stick_story
 
 # The v1 producer's exact revision is retained for speech cache compatibility.
 # Bump this explicit audio revision if the speech synthesis/chunking changes.
@@ -73,6 +74,7 @@ def read_plan(path):
             raise ProductionError("Scenes must be objects")
         for name, limit in (("chapter", 60), ("heading", 78), ("takeaway", 145), ("narration", 6000)):
             scene[name] = required_text(scene.get(name), name, limit)
+        validate_storyboard(scene)
         if len(scene["narration"].split()) < 15:
             raise ProductionError("Each scene needs substantive original narration")
     plan.update(title=title, hook=hook)
@@ -195,6 +197,14 @@ def scene_video(scene, index, total, audio, seconds, raw_seconds, directory, fps
                 return out
         except (OSError, ValueError, ProductionError):
             pass
+    if visual_mode == "stick":
+        temporary = directory / "scene-tmp.mp4"
+        encode_stick_story(scene, audio, directory, temporary, seconds, raw_seconds, fps, offset, beat, loop)
+        if abs(duration(temporary) - seconds) > 0.12:
+            raise ProductionError("Stick scene duration mismatch")
+        temporary.replace(out)
+        atomic_json(marker, {"key": key, "sha256": file_sha(out)})
+        return out
     if visual_mode in ("rhythm", "motion"):
         graph = rhythm_filters(scene,index,total,directory,offset,seconds,raw_seconds,cues,beat,loop)
         # Keep per-second source graphics cheap. The standard frame rate is
@@ -292,7 +302,7 @@ def main(argv=None):
                         help="1 = fast editable storyboard draft; 24/30 = regular video")
     parser.add_argument("--max-tempo-deviation", type=float, default=None, help="Optional maximum natural speech duration deviation from target (e.g. 0.10)")
     parser.add_argument("--preview-scenes", type=int, default=0)
-    parser.add_argument("--visual-mode", choices=["rhythm","motion","static"], default="rhythm")
+    parser.add_argument("--visual-mode", choices=["rhythm","motion","static","stick"], default="rhythm")
     parser.add_argument("--workers",type=int,default=1,help="Parallel scene encoders (1–4); keep low on small laptops")
     parser.add_argument("--visual-beat",type=int,default=3,help="Seconds between focus changes (default 3)")
     parser.add_argument("--visual-loop",type=int,default=20,help="Seconds between layout changes (default 20)")
@@ -311,6 +321,9 @@ def main(argv=None):
     if args.preview_scenes < 0:
         raise ProductionError("--preview-scenes must be nonnegative")
     scenes = plan["scenes"][:args.preview_scenes] if args.preview_scenes else plan["scenes"]
+    if args.visual_mode == "stick":
+        for scene in scenes:
+            validate_storyboard(scene, required=True)
     model = args.piper_model.resolve() if args.piper_model else None
     if args.voice == "piper":
         if not shutil.which("piper") or not model or not model.is_file():
@@ -319,7 +332,7 @@ def main(argv=None):
     audio_signature = [AUDIO_REVISION, run(["ffmpeg", "-version"]).splitlines()[0], args.voice,
                  file_sha(model) if args.voice == "piper" else None,
                  file_sha(model_config) if model_config and model_config.is_file() else None]
-    visual_signature = [file_sha(Path(__file__)),file_sha(Path(__file__).with_name("documentary_rhythm.py")),audio_signature]
+    visual_signature = [file_sha(Path(__file__)),file_sha(Path(__file__).with_name("documentary_rhythm.py")),file_sha(Path(__file__).with_name("stick_story.py")),audio_signature]
     root = args.output_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     cache = root / ".chapters"
@@ -332,8 +345,8 @@ def main(argv=None):
         subtitle_lists.append(cues)
         lengths.append(length)
     target = round(sum(lengths)) if args.preview_scenes else plan["target_seconds"]
-    if not 20 <= target <= 3600:
-        raise ProductionError("Preview duration is outside 20–3600s")
+    if not (2 if args.preview_scenes else 20) <= target <= 3600:
+        raise ProductionError("Preview duration must be 2–3600s; full episodes 20–3600s")
     if args.max_tempo_deviation is not None:
         if not 0 <= args.max_tempo_deviation <= 0.4:
             raise ProductionError("max-tempo-deviation must be between 0 and 0.4")

@@ -1,0 +1,32 @@
+{
+  "title": "The message that changed everything — an original fictional story",
+  "hook": "He saw one message. The hardest part came afterward.",
+  "target_seconds": 29,
+  "scenes": [
+    {
+      "chapter": "The discovery",
+      "heading": "One message",
+      "takeaway": "A fictional story about betrayal and choosing what comes next.",
+      "narration": "Eli had made tea for two when his wife left her phone on the table. A message appeared. It was not meant for him. When he asked her about it, she told him the truth. He put down his cup and walked outside.",
+      "storyboard": [
+        {"setting":"home","action":"talk"},
+        {"setting":"home","action":"phone"},
+        {"setting":"home","action":"confront"},
+        {"setting":"street","action":"leave"}
+      ]
+    },
+    {
+      "chapter": "The next morning",
+      "heading": "A small beginning",
+      "takeaway": "Healing in this story is slow, not a sudden transformation.",
+      "narration": "That night, Eli cried. For weeks, his morning walks felt empty. Then one day, at the park, a friend stopped beside him. They talked about ordinary things. Nothing was magically fixed. But for the first time in a long while, he laughed.",
+      "storyboard": [
+        {"setting":"bedroom","action":"cry"},
+        {"setting":"park","action":"walk"},
+        {"setting":"park","action":"meet"},
+        {"setting":"park","action":"talk"}
+      ]
+    }
+  ],
+  "sources": []
+}
