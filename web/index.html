@@ -14,6 +14,7 @@
     <p class="nav-label">WORKSPACE</p>
     <nav class="side-nav" aria-label="Main navigation">
       <a href="#overview" class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Overview <span class="nav-count" id="project-count">0</span></a>
+      <a href="#production" class="nav-item" data-view="production"><span class="nav-icon">◉</span>Production</a>
       <a href="#director" class="nav-item" data-view="director"><span class="nav-icon">◉</span>Director mode</a>
       <a href="#projects" class="nav-item" data-view="projects"><span class="nav-icon">▤</span>Projects</a>
       <a href="#assets" class="nav-item" data-view="assets"><span class="nav-icon">▧</span>Asset library</a>
@@ -45,6 +46,18 @@
         </section>
         <section class="panel glass preview-panel"><div class="panel-title"><div><div class="eyebrow small-eyebrow">YOUR FORMAT, IN MOTION</div><h2>Shorts, in focus</h2></div><span class="preview-rotate">DRAG TO EXPLORE <span>↗</span></span></div><div class="preview-stage"><div class="preview-aura"></div><div class="floating-tag tag-top">9:16 <span>VERTICAL</span></div><div class="phone-tilt" id="phone-tilt"><div class="phone-frame"><div class="phone-screen" id="phone-screen"><div class="scene-grain"></div><div class="screen-top"><span class="screen-brand">YC<span>.</span></span><span class="screen-menu">•••</span></div><div class="scene-caption" id="scene-caption">POV: you chose<br>the harder path.</div><div class="scene-caption-sub">Every great story starts<br>with one brave decision.</div><div class="screen-progress"><i></i></div><div class="screen-controls"><span>♡</span><span>◉</span><span>↗</span></div><div class="screen-bottom"><span class="screen-channel">@yourchannel</span><span class="screen-audio">♫ Original audio</span></div></div></div></div><div class="floating-tag tag-bottom">30 <span>SECONDS</span></div><div class="preview-thumbs" aria-label="Preview style thumbnails"><button class="thumb active" data-scene="path" aria-label="Path scene"><span class="thumb-scene scene-path"></span></button><button class="thumb" data-scene="dusk" aria-label="Dusk scene"><span class="thumb-scene scene-dusk"></span></button><button class="thumb" data-scene="ember" aria-label="Ember scene"><span class="thumb-scene scene-ember"></span></button></div></div></section>
       </div>
+    </section>
+
+    <section class="view" id="view-production">
+      <div class="page-heading production-heading"><div><h1>Live production</h1><p class="intro">Resources and jobs on the machine running YouCash.</p></div><button class="text-button" id="production-refresh">Refresh now ↗</button></div>
+      <div class="production-connection" role="status" id="production-connection">Connecting to local Studio…</div>
+      <div class="production-metrics" id="production-metrics"></div>
+      <section class="panel glass production-panel"><div class="panel-title"><h2>Director renders &amp; tasks</h2><a class="text-button" href="#director" data-view="director">Open Director ↗</a></div><div id="production-director"></div></section>
+      <div class="production-columns">
+        <section class="panel glass production-panel"><div class="panel-title"><h2>Studio render jobs</h2></div><div id="production-jobs"></div></section>
+        <section class="panel glass production-panel"><div class="panel-title"><h2>Publishing queue</h2></div><div id="production-publishing"></div></section>
+      </div>
+      <section class="panel glass production-panel"><div class="panel-title"><h2>Assistant activity</h2></div><p class="muted">Recent calls through this installation’s YouCash MCP. Private chat and external render workers are not monitored.</p><div id="production-activity"></div></section>
     </section>
 
     <section class="view" id="view-director">
